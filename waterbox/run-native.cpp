@@ -100,6 +100,7 @@ int main(int argc, char** argv)
   struct { int index, value; } axis[16];
   int naxes = 0;
   bool wii = false;
+  bool port1_given = false;
   for (int i = 1; i < argc; i++)
   {
     if (!strcmp(argv[i], "--frames") && i + 1 < argc)
@@ -139,6 +140,8 @@ int main(int argc, char** argv)
         fprintf(stderr, "--port wants <1-4>=<device>, not %s\n", spec);
         return 2;
       }
+      if (spec[0] == '1')
+        port1_given = true;
     }
     else if (!strcmp(argv[i], "--axis") && i + 1 < argc && naxes < 16)
     {
@@ -226,6 +229,10 @@ int main(int argc, char** argv)
     fprintf(stderr, "usage: run-native --sys <Data/Sys> [--user D] [--frames N] [--report N] <game.dol|iso>\n");
     return 2;
   }
+  // port 1's default is "auto", as in the sandbox: a Wii Remote on a Wii
+  // (chimera#675)
+  if (wii && !port1_given)
+    chimera_dolphin_set_port_device(0, "wii-remote");
 
   if (getenv("CHIMERA_WATCHDOG"))
   {

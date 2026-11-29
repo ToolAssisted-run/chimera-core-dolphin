@@ -848,3 +848,22 @@ delete one it had just made (Dolphin's vertex arrays drew a grey screen
 black). Nothing in this core's own code changed: its build generates the
 wrappers from miniBox, so this note is the commit that rebuilds it. A test
 runner's host half answers the new opcode with nothing (miniBox b7bc1a2).
+
+## Port 1 defaults to a Wii Remote on a Wii (user-decided, 2026-11-29, chimera#675)
+
+A Wii game started with the settings left alone had a GameCube controller
+on port 1, so a game that wants a Wii Remote (New Super Mario Bros. Wii)
+saw no controller and the Wii Remote buttons in the controller window did
+nothing. Port 1 now has a new first choice, "auto", and it is the default:
+a GameCube controller on a GameCube and Wii Remote 1 on a Wii. The other
+choices are unchanged, so a project that names a device keeps it.
+
+A Wii project made before this change with port 1 left at its default now
+starts with a Wii Remote there instead of a GameCube controller, so a movie
+recorded with GameCube buttons in such a project no longer plays the same.
+GameCube projects are not changed.
+
+The native test driver (run-native) takes the same default, so its runs
+still match the sandbox's. The test script has a new check: a Wii disc run
+with no port setting is the same machine as one with port 1 set to
+"wii-remote".

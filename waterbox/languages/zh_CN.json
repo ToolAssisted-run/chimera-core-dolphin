@@ -46,7 +46,7 @@
 		"setting.msaa": "抗锯齿（MSAA）",
 		"setting.msaa.about": "多重采样抗锯齿（图形 > 增强 > 抗锯齿）。它使显卡所绘制内容的边缘变得平滑。它可能改变游戏的运行方式，而不只是外观，因为游戏会把自己画面的一部分读回主机内存。用一种值录制的录像，可能无法用另一种值回放，因此请在创建项目时选择。",
 		"setting.port1": "端口 1 中的控制器",
-		"setting.port1.about": "插在控制器端口 1 上的设备。端口为空时，游戏在那里找不到任何连接的设备，与真实主机一样，且部分游戏的行为会有所不同。此时该端口的按键和摇杆也会从输入列及录像中移除。在 Wii 上，该端口还可以装入 Wii 遥控器 1：单独的 \"wii-remote\"，配合 Nunchuk 的 \"wii-remote-nunchuk\"，或配合经典控制器的 \"classic-controller\"（此时按键属于该端口，而 Wii 遥控器自身的按键不被使用）。Wii 遥控器有其按键、指针（Pointer X 和 Y，即它在屏幕上指向的位置，开箱即由鼠标驱动）、Shake（同时向各个方向摇动）以及 Tilt X 和 Y；它没有自由运动，也没有 MotionPlus。GameCube 项目拒绝 Wii 控制器。",
+		"setting.port1.about": "插在控制器端口 1 上的设备。端口为空时，游戏在那里找不到任何连接的设备，与真实主机一样，且部分游戏的行为会有所不同。此时该端口的按键和摇杆也会从输入列及录像中移除。在 Wii 上，该端口还可以装入 Wii 遥控器 1：单独的 \"wii-remote\"，配合 Nunchuk 的 \"wii-remote-nunchuk\"，或配合经典控制器的 \"classic-controller\"（此时按键属于该端口，而 Wii 遥控器自身的按键不被使用）。Wii 遥控器有其按键、指针（Pointer X 和 Y，即它在屏幕上指向的位置，开箱即由鼠标驱动）、Shake（同时向各个方向摇动）以及 Tilt X 和 Y；它没有自由运动，也没有 MotionPlus。GameCube 项目拒绝 Wii 控制器。 默认值 \"auto\" 在 GameCube 上是 GameCube 手柄，在 Wii 上是 Wii 遥控器 1。",
 		"setting.port2": "端口 2 中的控制器",
 		"setting.port2.about": "插在控制器端口 2 上的设备。端口为空时，游戏在那里找不到任何连接的设备，与真实主机一样，且部分游戏的行为会有所不同。此时该端口的按键和摇杆也会从输入列及录像中移除。在 Wii 上，该端口还可以装入 Wii 遥控器 2：单独的 \"wii-remote\"，配合 Nunchuk 的 \"wii-remote-nunchuk\"，或配合经典控制器的 \"classic-controller\"（此时按键属于该端口，而 Wii 遥控器自身的按键不被使用）。Wii 遥控器有其按键、指针（Pointer X 和 Y，即它在屏幕上指向的位置，开箱即由鼠标驱动）、Shake（同时向各个方向摇动）以及 Tilt X 和 Y；它没有自由运动，也没有 MotionPlus。GameCube 项目拒绝 Wii 控制器。",
 		"setting.port3": "端口 3 中的控制器",

@@ -160,8 +160,15 @@ ECL_EXPORT int Init(void)
   {
     char key[8], val[24];
     snprintf(key, sizeof key, "port%d", i + 1);
-    snprintf(val, sizeof val, "%s", i == 0 ? "gc-controller" : "none");
+    snprintf(val, sizeof val, "%s", i == 0 ? "auto" : "none");
     wbx_setting_str(key, val, sizeof val);
+    // port 1's default: the controller the machine's games read - a GameCube
+    // controller on a GameCube (and a Triforce), Wii Remote 1 on a Wii. Wii
+    // games read a Wii Remote, and with a GameCube controller there most of
+    // them see no controller at all (chimera#675). A project that chose a
+    // device keeps it; one left at the default stores nothing and gets this.
+    if (strcmp(val, "auto") == 0)
+      snprintf(val, sizeof val, "%s", g_wii ? "wii-remote" : "gc-controller");
     if (!chimera_dolphin_set_port_device(i, val))
     {
       snprintf(g_loadError, sizeof g_loadError, "error.bad_setting" TEXT_ARG "%s" TEXT_ARG "%s", key, val);

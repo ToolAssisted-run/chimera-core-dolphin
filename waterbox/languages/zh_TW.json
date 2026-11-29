@@ -46,7 +46,7 @@
 		"setting.msaa": "抗鋸齒 (MSAA)",
 		"setting.msaa.about": "多重取樣抗鋸齒（Graphics > Enhancements > Anti-Aliasing）。它會平滑顯示卡所繪製之物體的邊緣。它可能會改變遊戲的執行方式，而不僅是外觀，因為遊戲會將部分自己的畫面讀回主機的記憶體。以某一數值製作的影片，可能無法以另一數值播放，因此請在建立專案時選擇它。",
 		"setting.port1": "連接埠 1 中的控制器",
-		"setting.port1.about": "插在控制器連接埠 1 上的裝置。連接埠為空時，遊戲會在那裡找不到任何連接的裝置，如同真正的主機一樣，某些遊戲的表現會因此不同。此時該連接埠的按鍵與搖桿也會從輸入欄位與影片中移除。在 Wii 上，此連接埠也可以改接 Wii 遙控器 1：單獨的 \"wii-remote\"、附 Nunchuk 的 \"wii-remote-nunchuk\"，或附經典控制器的 \"classic-controller\"（此時其按鍵屬於該連接埠，Wii 遙控器自身的按鍵不會被使用）。Wii 遙控器具有其按鍵、指標（Pointer X 與 Y，即它在螢幕上指向的位置，滑鼠開箱即可控制它）、Shake（同時朝各個方向搖動）與 Tilt X 與 Y；它沒有自由移動，也沒有 MotionPlus。GameCube 專案會拒絕 Wii 控制器。",
+		"setting.port1.about": "插在控制器連接埠 1 上的裝置。連接埠為空時，遊戲會在那裡找不到任何連接的裝置，如同真正的主機一樣，某些遊戲的表現會因此不同。此時該連接埠的按鍵與搖桿也會從輸入欄位與影片中移除。在 Wii 上，此連接埠也可以改接 Wii 遙控器 1：單獨的 \"wii-remote\"、附 Nunchuk 的 \"wii-remote-nunchuk\"，或附經典控制器的 \"classic-controller\"（此時其按鍵屬於該連接埠，Wii 遙控器自身的按鍵不會被使用）。Wii 遙控器具有其按鍵、指標（Pointer X 與 Y，即它在螢幕上指向的位置，滑鼠開箱即可控制它）、Shake（同時朝各個方向搖動）與 Tilt X 與 Y；它沒有自由移動，也沒有 MotionPlus。GameCube 專案會拒絕 Wii 控制器。 預設值 \"auto\" 在 GameCube 上是 GameCube 手把，在 Wii 上是 Wii 遙控器 1。",
 		"setting.port2": "連接埠 2 中的控制器",
 		"setting.port2.about": "插在控制器連接埠 2 上的裝置。連接埠為空時，遊戲會在那裡找不到任何連接的裝置，如同真正的主機一樣，某些遊戲的表現會因此不同。此時該連接埠的按鍵與搖桿也會從輸入欄位與影片中移除。在 Wii 上，此連接埠也可以改接 Wii 遙控器 2：單獨的 \"wii-remote\"、附 Nunchuk 的 \"wii-remote-nunchuk\"，或附經典控制器的 \"classic-controller\"（此時其按鍵屬於該連接埠，Wii 遙控器自身的按鍵不會被使用）。Wii 遙控器具有其按鍵、指標（Pointer X 與 Y，即它在螢幕上指向的位置，滑鼠開箱即可控制它）、Shake（同時朝各個方向搖動）與 Tilt X 與 Y；它沒有自由移動，也沒有 MotionPlus。GameCube 專案會拒絕 Wii 控制器。",
 		"setting.port3": "連接埠 3 中的控制器",

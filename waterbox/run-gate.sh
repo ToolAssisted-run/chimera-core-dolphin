@@ -324,7 +324,9 @@ PYZIP
 	if [ -z "$refusal" ] || [ "$refusal" != "$boxref" ]; then FAIL "wii save refusal leg - another game's save was not refused the same way in both flavors"
 	else
 		PASS "wii save refusal leg - another game's save is a load error, native == sandbox"
-		prefix="${refusal#every entry is }"
+		# the refusal is a text key and its arguments, \037 between them;
+		# the last is the folder every entry must be under
+		prefix="${refusal##*$(printf '\037')}"
 		python3 - "$work" "$prefix" <<'PYZIP'
 import sys, zipfile
 work, prefix = sys.argv[1], sys.argv[2]
@@ -355,8 +357,10 @@ PYZIP
 		nat "$1" --frames 600 --report 600 --machine wii --port "1=$2" $p "$wiidisc" > "$work/$1.txt"
 		wbx --frames 600 --report 600 --settings "{\"machine\":\"wii\",\"port1\":\"$2\"}" $p "$wiidisc" > "$work/$1g.txt"
 	}
-	nat wgc --frames 600 --report 600 --machine wii "$wiidisc" > "$work/wgc.txt"
+	nat wgc --frames 600 --report 600 --machine wii --port 1=gc-controller "$wiidisc" > "$work/wgc.txt"
 	wiictl wr0 wii-remote -
+	# port 1 left at its default: a Wii Remote on a Wii (chimera#675)
+	wbx --frames 600 --report 600 --settings '{"machine":"wii"}' "$wiidisc" > "$work/wdefg.txt"
 	wiictl wra wii-remote 0
 	wbx --frames 600 --report 600 --rerecord --settings '{"machine":"wii","port1":"wii-remote"}' $(printf '%s' "$presses" | sed "s/IDX/0/g") "$wiidisc" > "$work/wrar.txt"
 	wiictl wn0 wii-remote-nunchuk -
@@ -378,6 +382,7 @@ PYZIP
 		cmp -s "$work/$t.txt" "$work/${t}g.txt" || why="$why $t: native and sandbox differ;"
 	done
 	cmp -s "$work/wgc.txt" "$work/wr0.txt" && why="$why a Wii Remote is the GameCube controller's machine;"
+	cmp -s "$work/wr0g.txt" "$work/wdefg.txt" || why="$why a Wii project's port 1 at its default is not a Wii Remote;"
 	cmp -s "$work/wr0.txt" "$work/wra.txt" && why="$why the Wii Remote's A changed nothing;"
 	cmp -s "$work/wr0.txt" "$work/wn0.txt" && why="$why the Nunchuk changed nothing;"
 	cmp -s "$work/wn0.txt" "$work/wnc.txt" && why="$why the Nunchuk's C changed nothing;"
@@ -387,7 +392,7 @@ PYZIP
 	gcref="$("$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$sys" --frames 1 --settings '{"port1":"wii-remote"}' "$swiss" 2>&1 | grep -o 'error.wii_controller')"
 	[ -n "$gcref" ] || why="$why a GameCube game took a Wii Remote;"
 	if [ -z "$why" ]; then
-		PASS "wii controllers leg - a Wii Remote, one with a Nunchuk and one with a Classic Controller are each another machine, and A, C and a, the pointer, Shake and the tilt reach the game, native == sandbox; a state around every frame changes nothing; a GameCube game refuses a Wii Remote"
+		PASS "wii controllers leg - a Wii Remote, one with a Nunchuk and one with a Classic Controller are each another machine, and A, C and a, the pointer, Shake and the tilt reach the game, native == sandbox; a state around every frame changes nothing; port 1 at its default is a Wii Remote; a GameCube game refuses a Wii Remote"
 	else
 		FAIL "wii controllers leg -$why"
 	fi
