@@ -1,0 +1,82 @@
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+@@ -931,10 +931,30 @@
+ // initial value is.
+ static bool s_chimera_gl_state_loaded = false;
+ 
+-// chimera: the context the backend's GL objects came from. In emulated memory,
+-// so a savestate restores it like everything else: after a load it holds the
+-// saving session's id, which differs from the one now live.
+-static uint64_t s_chimera_saved_context = 0;
++// chimera: memory no savestate holds. In the guest this is miniBox's
++// ECL_INVISIBLE (emulibc.h), the .ldata.invis section; the guest toolchain
++// (waterbox/guest-toolchain.cmake) is what defines CHIMERA_GUEST_VK. The native
++// reference has no savestates of its own to keep anything out of.
++#ifndef CHIMERA_IN_NO_STATE
++#ifdef CHIMERA_GUEST_VK
++#define CHIMERA_IN_NO_STATE __attribute__((section(".ldata.invis")))
++#else
++#define CHIMERA_IN_NO_STATE
++#endif
++#endif
++
++// chimera: the context the backend's GL objects came from.
++//
++// Chimera gives a new context, with a new id, after every load. Kept in a
++// state, the id made two loads of one state store different bytes, and
++// Chimera's turbo states check, which compares states stored after two loads,
++// could not pass on the GPU (Chimera's owner, 2026-12-11). So it is in no
++// state. After a load in this process it still holds the id from before the
++// load, which is never the new one; in a fresh process it holds 0 or that
++// process's own id, and the load flag is set: the objects are made again
++// either way. A state taken after a load and before the next frame is still
++// told apart: the id here is the old one.
++CHIMERA_IN_NO_STATE static uint64_t s_chimera_saved_context = 0;
+ 
+ // chimera: THE FRAME BEING DRAWN IS ON THE CARD AND NOWHERE ELSE (chimera issue 190).
+ //
+diff --git a/Source/Core/VideoBackends/Vulkan/VKGfx.cpp b/Source/Core/VideoBackends/Vulkan/VKGfx.cpp
+--- a/Source/Core/VideoBackends/Vulkan/VKGfx.cpp
++++ b/Source/Core/VideoBackends/Vulkan/VKGfx.cpp
+@@ -664,6 +664,18 @@
+ bool ChimeraMakeDevice();
+ }  // namespace Vulkan
+ 
++// chimera: memory no savestate holds. In the guest this is miniBox's
++// ECL_INVISIBLE (emulibc.h), the .ldata.invis section; the guest toolchain
++// (waterbox/guest-toolchain.cmake) is what defines CHIMERA_GUEST_VK. The native
++// reference has no savestates of its own to keep anything out of.
++#ifndef CHIMERA_IN_NO_STATE
++#ifdef CHIMERA_GUEST_VK
++#define CHIMERA_IN_NO_STATE __attribute__((section(".ldata.invis")))
++#else
++#define CHIMERA_IN_NO_STATE
++#endif
++#endif
++
+ extern "C" uint64_t chimera_dolphin_vulkan_context(void) __attribute__((weak));
+ extern "C" void chimera_dolphin_vulkan_quiet(void) __attribute__((weak));
+ extern "C" void chimera_dolphin_vulkan_old_device_gone(void) __attribute__((weak));
+@@ -672,9 +684,18 @@
+ {
+ // set after a load (StateLoaded), read and cleared at the head of the next frame
+ bool s_chimera_state_loaded = false;
+-// the device this backend's objects were made on. In emulated memory, so a load
+-// brings back the value the state was made under - which is the point.
+-uint64_t s_chimera_saved_context = 0;
++// the device this backend's objects were made on.
++//
++// Chimera gives a new device, with a new id, after every load. Kept in a
++// state, the id made two loads of one state store different bytes, and
++// Chimera's turbo states check, which compares states stored after two loads,
++// could not pass on the GPU (Chimera's owner, 2026-12-11). So it is in no
++// state. After a load in this process it still holds the id from before the
++// load, which is never the new one; in a fresh process it holds 0 or that
++// process's own id, and the load flag is set: the objects are made again
++// either way. A state taken after a load and before the next frame is still
++// told apart: the id here is the old one.
++CHIMERA_IN_NO_STATE uint64_t s_chimera_saved_context = 0;
+ 
+ // THE FRAME BEING DRAWN AND THE TEXTURE CACHE'S COPIES ARE ON THE CARD AND
+ // NOWHERE ELSE (chimera issue 190). The same table the OpenGL backend keeps,

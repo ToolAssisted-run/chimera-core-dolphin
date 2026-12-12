@@ -892,3 +892,65 @@ software renderer because with the GPU every state load makes the
 renderer's GL objects again (Chimera renews the GL context on a load), so
 two runs that each start from a load differ in those objects whether they
 draw or not; that is not a Turbo difference.
+
+## The GPU context id is in no savestate (Chimera's turbo states check on the GPU, 2026-12-12)
+
+After every load Chimera gives a core that draws on the card a new context,
+with a new id (`chimera_gl_context_id`, and for Vulkan the device's). The
+OpenGL and Vulkan backends each keep the id their objects were made on
+(`s_chimera_saved_context` in `OGLGfx.cpp` and `VKGfx.cpp`), to see when a
+load has taken those objects away. Kept in a state, that id made two loads of
+one state store different bytes, and Chimera's turbo states check, which
+compares states stored after two loads, could not pass on the GPU. Chimera's
+owner decided (2026-12-11) that every core that draws on the card keeps the
+id out of its states; patch 0033 puts both variables in invisible memory
+(the guest's `.ldata.invis` section, miniBox's `ECL_INVISIBLE`). After a
+load in the same process the variable still holds the id from before the
+load, which is never the new one, so the backend still makes its objects
+again; in a fresh process it holds 0 or that process's own id, and the load
+flag is set. A state stored after a load and before the next frame is still
+told apart: the id there is the old one.
+
+Measured with Chimera 99aae0d5 (the bridge gives the same GL names and
+Vulkan handles after every load of one state), swiss, a movie of 120 frames
+with nothing pressed, `chimera-run --gpu --check-turbo-states 60,120`, on
+llvmpipe and lavapipe (Mesa 25.2.8, software; no real card):
+
+- opengl-hw, package from main: differs, 72 bytes in 5 places
+  (`s_chimera_saved_context` and four of 121 bytes); with patch 0033: 74
+  bytes in 7 places, none of them the id.
+- vulkan-hw, package from main: differs, 11 bytes in 2 places
+  (`s_chimera_saved_context` and 3 bytes); with patch 0033: 3 bytes in 1
+  place.
+
+What is left is not Turbo's: with a copy of `chimera-run` that also compares
+two drawn runs, every place but one 3-byte one differs between two drawn
+runs as well (that one is of the same kind as two that do). The four places
+of 121 bytes, and the 3-byte places on OpenGL, are GL fences Dolphin keeps
+in its memory (the stream buffers' and the staging textures'). A fence's
+number is one Chimera's GPU bridge makes from a slot and a count its process
+keeps (`syncName`, `gl_bridge.cpp`), so it depends on what the process did
+before the load, not on the state loaded. On Vulkan the one place is a
+number in memory beside the Vulkan function table (8 bytes, of which 3
+differ), also different between two drawn runs; what it is was not found.
+So the frontend gate still checks only the software renderer; a `--gpu`
+check can be added when the bridge gives fences the same numbers after each
+load of one state, which is Chimera's to decide.
+
+The rewind against a straight run (Chimera's docs/porting-a-core.md), with
+patch 0033, opengl-hw and vulkan-hw, 120 frames: System RAM and the picture
+after frame 120 are the same in a straight run, with a state every 50
+frames, and with one rewind to frame 60. After a load of frame 60's state in
+a fresh process the picture at frame 120 is the straight run's (the swiss
+menu); System RAM differs in 19,561 bytes, exactly as much as on the
+software renderer, so that is this way of loading a state in a fresh
+process, not the GPU.
+
+Tests with patch 0033 (jaffanator01, Chimera 99aae0d5, llvmpipe and
+lavapipe): run-gate.sh 26 passed, 0 failed, 9 skipped (no disc), with the
+legs that load a state on the GPU among those passed (a restore at frame 0
+and frame 2 rebuilds the GL objects; a state loaded by a new process draws
+the next frame as the straight run did; six frames drawn right after a load
+are the same pictures, OpenGL and Vulkan, 1x and 2x); run-frontend.sh 3
+passed, 0 failed, 3 skipped (no commercial disc); Chimera's test-packages
+0 failed.

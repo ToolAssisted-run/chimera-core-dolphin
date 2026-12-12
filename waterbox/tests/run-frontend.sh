@@ -139,9 +139,11 @@ fi
 # --- 1b. a Turbo seek's states are the states of frames drawn ---------------
 # Chimera's Turbo seek runs frames without drawing them and stores states on
 # the way: each must be the same bytes as a state stored after the same frames
-# drawn (chimera-run --check-turbo-states). On the software renderer, as above:
-# with the GPU, every state load makes the renderer's GL objects again, so two
-# runs that each start from a load differ there, drawn or not.
+# drawn (chimera-run --check-turbo-states). On the software renderer, as above.
+# With the GPU (opengl-hw) two runs that each start from a load of one state
+# still differ, drawn or not: the GL fences Dolphin keeps hold the numbers
+# Chimera's GPU bridge gives them, which depend on what the process did before
+# the load (docs/PLAN.md, 2026-12-12).
 tp="$work/turbo"
 rm -rf "$tp"; mkdir -p "$tp"
 cp "$swiss" "$tp/"
