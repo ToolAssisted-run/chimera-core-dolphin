@@ -940,11 +940,11 @@ load of one state, which is Chimera's to decide.
 The rewind against a straight run (Chimera's docs/porting-a-core.md), with
 patch 0033, opengl-hw and vulkan-hw, 120 frames: System RAM and the picture
 after frame 120 are the same in a straight run, with a state every 50
-frames, and with one rewind to frame 60. After a load of frame 60's state in
-a fresh process the picture at frame 120 is the straight run's (the swiss
-menu); System RAM differs in 19,561 bytes, exactly as much as on the
-software renderer, so that is this way of loading a state in a fresh
-process, not the GPU.
+frames, with one rewind to frame 60, and from the state after frame 60
+loaded in a fresh process. (Measured first, the fresh process seemed to
+differ in 19,561 bytes of System RAM, on the software renderer too: the
+measurement ran one frame too many, because a state saved at frame 60 is
+the machine after 61 frames.)
 
 Tests with patch 0033 (jaffanator01, Chimera 99aae0d5, llvmpipe and
 lavapipe): run-gate.sh 26 passed, 0 failed, 9 skipped (no disc), with the
