@@ -136,6 +136,28 @@ else
 	report "game:frontend" PASS "$frames frames of swiss, System RAM identical to the sandbox reference"
 fi
 
+# --- 1b. a Turbo seek's states are the states of frames drawn ---------------
+# Chimera's Turbo seek runs frames without drawing them and stores states on
+# the way: each must be the same bytes as a state stored after the same frames
+# drawn (chimera-run --check-turbo-states). On the software renderer, as above:
+# with the GPU, every state load makes the renderer's GL objects again, so two
+# runs that each start from a load differ there, drawn or not.
+tp="$work/turbo"
+rm -rf "$tp"; mkdir -p "$tp"
+cp "$swiss" "$tp/"
+"$crun" --new-project "$tp/idle.chimeraProject" "$package" "$tp/$(basename "$swiss")" --settings '{"renderer": "software"}' > "$tp/log" 2>&1
+"$crun" --project "$tp/idle.chimeraProject" "$package" --frames 120 --record "$tp/movie.txt" >> "$tp/log" 2>&1
+"$crun" --new-project "$tp/swiss.chimeraProject" "$package" "$tp/$(basename "$swiss")" "$tp/movie.txt" --settings '{"renderer": "software"}' >> "$tp/log" 2>&1
+"$crun" --project "$tp/swiss.chimeraProject" "$package" --check-turbo-states 60,120 > "$tp/check" 2>&1
+turbo_rc=$?; turbo_same="$(grep -c ': the same' "$tp/check")"
+if [ "$turbo_rc" = 0 ] && [ "$turbo_same" = 2 ]; then
+	report "turbo-states" PASS "states stored at frames 60 and 120 of swiss are the same bytes drawn or not, as a Turbo seek runs them"
+else
+	turbo_where="$(sed -n 's/^turbo-states   [^:]*: //p' "$tp/check" | sort -u | head -3 | paste -sd, -)"
+	[ -n "$turbo_where" ] || turbo_where="$(tail -1 "$tp/check" | cut -c1-120)"
+	report "turbo-states" FAIL "$turbo_same of 2 the same; differs: $turbo_where (see $tp/check)"
+fi
+
 # --- 2. a commercial disc through the frontend ------------------------------
 if [ -f "$disc" ]; then
 	if ! reference_ram "disc" "$disc"; then

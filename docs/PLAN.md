@@ -867,3 +867,28 @@ The native test driver (run-native) takes the same default, so its runs
 still match the sandbox's. The test script has a new check: a Wii disc run
 with no port setting is the same machine as one with port 1 set to
 "wii-remote".
+
+## The picture size is in no savestate (Chimera's turbo states check, 2026-12-12)
+
+Chimera's Turbo seek runs frames without drawing them and stores savestates
+on the way. Each must be the same bytes as a state stored after the same
+frames drawn, and Chimera's runner now checks that
+(`chimera-run --check-turbo-states`, a run of the movie drawn and one not
+drawn, from the same loaded state, compared byte for byte).
+
+On the published package (nightly 2026-11-30) it found one difference:
+`g_vh`, the picture height that `GetVideoBgra` stores for `GetVideoHeight`
+to hand out. Chimera asks for the picture only on frames it draws, so on
+an undrawn frame the height was the one from the last frame drawn. With
+swiss and the software renderer, 2 bytes differed at frames 200, 400 and
+600; game memory (System RAM, ARAM, L1 cache) did not. `g_vw`, `g_vh` and
+`g_an` now live in invisible memory, which is in no savestate. Nothing in
+the machine reads them: they are only what the getters hand out, and
+Chimera reads them right after the picture.
+
+The frontend test script has a new test, "turbo-states": swiss on the
+software renderer, states at frames 60 and 120 checked. It runs on the
+software renderer because with the GPU every state load makes the
+renderer's GL objects again (Chimera renews the GL context on a load), so
+two runs that each start from a load differ in those objects whether they
+draw or not; that is not a Turbo difference.

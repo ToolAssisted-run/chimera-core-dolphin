@@ -371,7 +371,11 @@ ECL_EXPORT int InputWasRead(void)
   return chimera_dolphin_input_was_read();
 }
 
-static int g_vw, g_vh, g_an;
+// Only where the getters below put what they hand out, so in no savestate
+// (ECL_INVISIBLE): Chimera asks for the picture only on frames it draws, and
+// a state stored during a Turbo seek must be the same bytes as one stored on
+// the same frames drawn.
+ECL_INVISIBLE static int g_vw, g_vh, g_an;
 
 ECL_EXPORT uint32_t* GetVideoBgra(void)
 {
