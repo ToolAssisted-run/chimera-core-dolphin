@@ -935,7 +935,8 @@ number in memory beside the Vulkan function table (8 bytes, of which 3
 differ), also different between two drawn runs; what it is was not found.
 So the frontend gate still checks only the software renderer; a `--gpu`
 check can be added when the bridge gives fences the same numbers after each
-load of one state, which is Chimera's to decide.
+load of one state, which is Chimera's to decide. (Chimera did, and the
+Vulkan check passes since: see "The turbo states check on Vulkan" below.)
 
 The rewind against a straight run (Chimera's docs/porting-a-core.md), with
 patch 0033, opengl-hw and vulkan-hw, 120 frames: System RAM and the picture
@@ -954,3 +955,56 @@ the next frame as the straight run did; six frames drawn right after a load
 are the same pictures, OpenGL and Vulkan, 1x and 2x); run-frontend.sh 3
 passed, 0 failed, 3 skipped (no commercial disc); Chimera's test-packages
 0 failed.
+
+## The turbo states check on Vulkan (2026-12-12)
+
+Chimera 414da0c9 (miniBox 133ea2c6) keeps more of the host process out of
+the guest's memory: the GL fence names are counted from a mark the guest
+keeps, and the Vulkan bridge writes again, member by member over zeros, the
+structures the driver fills in (lavapipe left host addresses in their
+padding) and answers `VK_EXT_memory_budget` with the guest's own figures.
+This core makes its bridge files when it is built (`waterbox/build-core.sh`
+runs miniBox's generators into `waterbox/generated-gl` and
+`waterbox/generated-vk`), so a build against that miniBox picks all of it
+up, and nothing in this repository had to change for it.
+
+Measured on jaffanator01 with Chimera 414da0c9, a package built from
+13b102e against its miniBox, lavapipe and llvmpipe (Mesa 25.2.8, no real
+card), swiss, a movie of 130 frames with nothing pressed:
+
+- vulkan-hw, `chimera-run --gpu --check-turbo-states 60,120`: the same at
+  both frames (68,823,820 and 76,278,540 bytes; 4 runs of 120 frames in
+  12 s). Before, with Chimera 99aae0d5: 3 bytes in 1 place. Two runs in two
+  processes, every frame drawn: the states at frames 60 and 120 are the
+  same. The log shows the Vulkan backend on lavapipe and no error.
+- opengl-hw, the same check: still differs, 9 bytes in 3 places at both
+  frames (before: 74 bytes in 7 places, the fences among them). Two runs in
+  two processes differ in 13 bytes at both frames. All of them are three
+  host pointers: Dolphin's staging textures (`OGLStagingTexture`) map their
+  buffers once, persistently (`GL_MAP_PERSISTENT_BIT`, for reading back, and
+  for reading and writing), and keep the pointer `glMapBufferRange` gave
+  them. The bridge copies a mapping into the guest's own memory only when
+  it can tell when the bytes move (a map that is unmapped, or a persistent
+  one written and flushed range by range); these it answers with the
+  driver's pointer, which is a different address in every process. Seen
+  with `CHIMERA_GL_POOL_TRACE=1`: the three pointers the bridge gave for
+  `GL_PIXEL_PACK_BUFFER` (read) and `GL_PIXEL_UNPACK_BUFFER` (read and
+  write) are each found once in the state at frame 60, and the bytes that
+  differ are theirs. Nothing in the machine reads them, so it is not a
+  desync, but the check cannot pass on OpenGL until either the staging
+  textures map in a way the bridge copies, or the bridge gives such a
+  mapping an address that does not depend on the process. Not changed
+  here.
+
+The frontend gate has a new test, `turbo-states:vulkan`: the check on
+vulkan-hw with `--gpu`, at frames 60 and 120 of swiss. It fails when no
+Vulkan device was made and says SKIP only when no Vulkan driver is
+installed at all. The workflow's frontend job now installs Mesa's software
+Vulkan (`libvulkan1`, `mesa-vulkan-drivers`) for it.
+
+Tested: run-frontend.sh 4 passed, 0 failed, 3 skipped (no commercial
+disc), `turbo-states:vulkan` among the passed, 240 s; with the published
+package (nightly 2026-11-30) the new test fails and names
+`s_chimera_saved_context` and `g_vh`. Chimera's test-packages: 0 failed.
+run-gate.sh was not run: nothing it runs changed. Not proved: no real card,
+only lavapipe and llvmpipe; not Windows or macOS; no commercial disc.

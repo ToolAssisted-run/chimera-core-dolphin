@@ -45,8 +45,12 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   meson ninja-build build-essential cmake pkg-config python3 \
   libgl1-mesa-dev libx11-dev libxext-dev libasound2-dev \
-  libegl1 libgl1-mesa-dri libegl-mesa0
+  libegl1 libgl1-mesa-dri libegl-mesa0 \
+  libvulkan1 mesa-vulkan-drivers
 ```
+
+`libvulkan1` and `mesa-vulkan-drivers` give Mesa's software Vulkan
+(lavapipe), for the frontend gate's turbo states check on `vulkan-hw`.
 
 Chimera's window needs Qt 6.12 as well. Chimera's `tools/ci-chimera.sh`
 installs it (from Qt's own archives, with aqt) and builds Chimera; the
@@ -361,6 +365,8 @@ already holds those two equal. Logs and dumps go to
 | --- | --- | --- |
 | `game:frontend` | Swiss through Chimera: System RAM equals the sandbox reference | - |
 | `keybinds` | the package's key bindings become the frontend's defaults | - |
+| `turbo-states` | Chimera's turbo states check (`chimera-run --check-turbo-states 60,120`) on swiss, software renderer: a state stored after frames run without drawing is the one stored after them drawn | - |
+| `turbo-states:vulkan` | the same check on `vulkan-hw` with `--gpu`; fails when no Vulkan device was made | a Vulkan driver (`mesa-vulkan-drivers`) |
 | `disc:frontend` | the same over a disc | the GameCube disc image in `tests/roms-local/` |
 | `settings:memcard` | a machine-shaping setting reaches the guest through the frontend | the same disc image |
 

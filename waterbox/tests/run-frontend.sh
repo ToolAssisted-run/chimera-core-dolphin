@@ -140,10 +140,6 @@ fi
 # Chimera's Turbo seek runs frames without drawing them and stores states on
 # the way: each must be the same bytes as a state stored after the same frames
 # drawn (chimera-run --check-turbo-states). On the software renderer, as above.
-# With the GPU (opengl-hw) two runs that each start from a load of one state
-# still differ, drawn or not: the GL fences Dolphin keeps hold the numbers
-# Chimera's GPU bridge gives them, which depend on what the process did before
-# the load (docs/PLAN.md, 2026-12-12).
 tp="$work/turbo"
 rm -rf "$tp"; mkdir -p "$tp"
 cp "$swiss" "$tp/"
@@ -158,6 +154,31 @@ else
 	turbo_where="$(sed -n 's/^turbo-states   [^:]*: //p' "$tp/check" | sort -u | head -3 | paste -sd, -)"
 	[ -n "$turbo_where" ] || turbo_where="$(tail -1 "$tp/check" | cut -c1-120)"
 	report "turbo-states" FAIL "$turbo_same of 2 the same; differs: $turbo_where (see $tp/check)"
+fi
+
+# --- 1c. the same check on the GPU, with the Vulkan renderer ----------------
+# vulkan-hw with --gpu (lavapipe on a machine with no card), the same movie.
+# It passes since Chimera 414da0c9, whose Vulkan bridge keeps the driver's own
+# numbers (structure padding, the memory budget) out of the guest's memory.
+# Not on opengl-hw: Dolphin's staging textures keep the driver's pointers to
+# their persistent mappings, which differ in every process (docs/PLAN.md,
+# 2026-12-12). With a Vulkan driver installed, a check that ran without a
+# Vulkan device fails.
+if ! ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json 2>/dev/null | grep -q .; then
+	report "turbo-states:vulkan" SKIP "no Vulkan driver on this machine"
+else
+	"$crun" --new-project "$tp/swiss-vk.chimeraProject" "$package" "$tp/$(basename "$swiss")" "$tp/movie.txt" --settings '{"renderer": "vulkan-hw"}' >> "$tp/log" 2>&1
+	"$crun" --project "$tp/swiss-vk.chimeraProject" "$package" --gpu --check-turbo-states 60,120 > "$tp/check-vk" 2>&1
+	turbo_rc=$?; turbo_same="$(grep -c ': the same' "$tp/check-vk")"
+	if ! grep -q "^chimera vk: .*(Vulkan [0-9]" "$tp/check-vk"; then
+		report "turbo-states:vulkan" FAIL "no Vulkan device was made: $(grep -a -m1 "Failed\|stopped" "$tp/check-vk" | cut -c1-100) (see $tp/check-vk)"
+	elif [ "$turbo_rc" = 0 ] && [ "$turbo_same" = 2 ]; then
+		report "turbo-states:vulkan" PASS "the same at frames 60 and 120 of swiss on vulkan-hw, drawn or not"
+	else
+		turbo_where="$(sed -n 's/^turbo-states   [^:]*: //p' "$tp/check-vk" | sort -u | head -3 | paste -sd, -)"
+		[ -n "$turbo_where" ] || turbo_where="$(tail -1 "$tp/check-vk" | cut -c1-120)"
+		report "turbo-states:vulkan" FAIL "$turbo_same of 2 the same; differs: $turbo_where (see $tp/check-vk)"
+	fi
 fi
 
 # --- 2. a commercial disc through the frontend ------------------------------
