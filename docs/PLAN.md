@@ -1008,3 +1008,112 @@ package (nightly 2026-11-30) the new test fails and names
 `s_chimera_saved_context` and `g_vh`. Chimera's test-packages: 0 failed.
 run-gate.sh was not run: nothing it runs changed. Not proved: no real card,
 only lavapipe and llvmpipe; not Windows or macOS; no commercial disc.
+
+## A staging texture's mapping is in no savestate (Chimera's turbo states check on OpenGL, 2026-12-13)
+
+Dolphin's OpenGL backend reads pictures back from the card, and writes them
+to it, through staging textures (`OGLStagingTexture`). Each maps its buffer
+once, persistently (`GL_MAP_PERSISTENT_BIT`), and keeps the pointer it got
+for as long as it lives. Through Chimera's GPU bridge that pointer is the GL
+driver's own: the bridge copies a mapping into the guest's own memory only
+when it can tell when the bytes move, and for these mappings it cannot. So
+the pointer was another address in every process, a state held it, and two
+processes that played the same frames stored states 3 pointers apart.
+Chimera's turbo states check, which compares two such states, could not
+pass on `opengl-hw`.
+
+Two ways out were weighed:
+
+- Not mapping persistently. Upstream has the path (`UsePersistentStagingBuffers()`
+  false, as on GLES 3.0 and macOS): a staging texture maps its buffer for
+  each copy and unmaps it after. Not taken: the bridge gives such a mapping
+  a copy in the guest's memory, and one left mapped when a state is stored
+  is, after the state is loaded, a copy the bridge no longer knows, which
+  the guest never gets back. Every copy also costs two whole-buffer copies
+  across the bridge.
+- Keeping the pointer out of states. Taken: patch 0034. A staging texture's
+  `m_map_pointer` is now a small class (`MapPointer`,
+  `AbstractStagingTexture.h`). The OpenGL backend asks it to keep the
+  mapping out of states (`KeepOutOfStates`), and from then on the pointer
+  lives in a table in memory no state holds (miniBox's `ECL_INVISIBLE`),
+  found by the address of the member. That address is a guest address, the
+  same in every run of the same frames. The other backends (Vulkan,
+  software, null) keep the pointer in the object as before: on Vulkan it is
+  the guest's own memory already.
+
+The table has 4096 slots, open addressing with linear probing. A slot is
+freed when the texture unmaps or is destroyed, by moving back the entries
+after it (backward shift), so a lookup never stops at a hole. After a load
+the OpenGL backend makes all its GL objects again (see "The GL rebuild
+after a load no longer leans on the old context" above); it now empties the
+table first, BEFORE it lets go of the texture cache, so the teardown of the
+loaded state's textures unmaps nothing of the old context and finds nothing
+another object left at the same address. If the table were ever full the
+emulator stops with an error that names it rather than give a texture
+another texture's mapping. After each rebuild a line on standard error says
+how many mappings were forgotten, how many there are now and the most there
+have been (`chimera: staging texture mappings: ...`); it is put together in
+invisible memory and written with `write`, because `printf` leaves its
+digits on the stack, which a state holds.
+
+Measured on jaffanator01 with Chimera 414da0c9, llvmpipe (Mesa 25.2.8, no
+real card), swiss, a movie of 130 frames with nothing pressed,
+`chimera-run --gpu --check-turbo-states 60,120` on `opengl-hw`:
+
+- package from main (cc0a3fd): differs, 9 bytes in 3 places at both frames;
+  4 runs of 120 frames in 34.5 s. Two processes, every frame drawn: the
+  states at frame 60 are 15 bytes apart, at frame 120 15 bytes.
+- with patch 0034: the same at both frames (48,269,772 and 58,522,060
+  bytes); 4 runs of 120 frames in 36.5 s. Two processes: 0 bytes apart at
+  frames 60 and 120. The log shows the OpenGL backend on llvmpipe, 3
+  rebuilds (3 mappings forgotten, 2 after each, 3 at most) and no alert
+  but the warning every start gives (no shared context for a shader
+  compiling thread).
+- Speed, the same packages, three rounds each, alternating: 130 frames
+  played drawn in 4.5 to 4.8 s before and 4.8 to 4.9 s after; the check's
+  4 runs of 120 frames in 10.5 to 11.5 s before and 10.9 to 11.8 s after.
+  (The first measurement above, 34.5 and 36.5 s, ran while the machine was
+  busy with other work.) No difference to speak of: the table is looked
+  into once per read or write of a staging texture, not per byte.
+
+A stress run, with a copy of `chimera-run` that keeps a state every 20
+frames and then loads 400 of them at random, each followed by two frames
+drawn, then the earliest and the movie to the end (swiss, 300 frames,
+`opengl-hw`): 401 rebuilds, 2 mappings after each and 3 at most, no alert,
+and the machine's memory at frame 300 (System RAM, ARAM, L1 Cache) the
+same as a straight run's. The whole state at frame 300 is the same, to the
+byte, as that of a run that loads the earliest state once; the process's
+peak memory is 1,640,012 KiB against 1,629,384 KiB (the kept states are
+most of both). A run with a load differs from one with none by 8 MB of the
+guest's memory, the renderer's objects made again; the machine's memory is
+the same.
+
+The same stress run on a commercial GameCube disc kept outside the
+repository (Pro Rally 2002, 900 frames with nothing pressed, Internal
+Resolution 2x, a state every 30 frames, 400 loads): 401 rebuilds, 2 mappings after each and
+4 at most, no alert, and System RAM, ARAM and L1 Cache at frame 900 the
+same as a straight run's. Against the run that loads once, the state at
+frame 900 differs in 32 bytes in 3 places: musl's allocator's bins (`mal`)
+and two blocks on the heap. The package from main differs from its
+one-load run in the same 3 places (and in the pointers); so that is not
+this change. It was not looked into further.
+
+The frontend gate has a new test, `turbo-states:opengl`: the check on
+`opengl-hw` with `--gpu`, at frames 60 and 120 of swiss. It fails when no GL
+context reached the OpenGL backend, and when the renderer stopped on an
+alert. Broken on purpose (the OpenGL backend no longer asks to keep its
+mapping out of states), the test fails and names the three places:
+`turbo-states:opengl FAIL 0 of 2 the same; differs: 0x36f036773b9, 3 bytes,
+...`, and two processes store states 15 bytes apart at frames 60 and 120.
+With `CHIMERA_NO_GPU=1` it fails as `no GL context reached the OpenGL
+backend: chimera gl: refused by CHIMERA_NO_GPU`. The alert branch was not
+seen to fail: no renderer stopped in any run here.
+
+Tested (jaffanator01, Chimera 414da0c9, llvmpipe and lavapipe): run-frontend.sh
+5 passed, 0 failed, 3 skipped (no commercial disc), `turbo-states:opengl`
+among the passed; run-gate.sh 26 passed, 0 failed, 9 skipped (no disc),
+the GL legs that load a state among the passed, with 2 mappings after each
+rebuild and 4 at most; Chimera's test-packages 0 failed. Not proved: no
+real card, only llvmpipe; not Windows or macOS; a full table was never
+made on purpose (it would need another build); the stress runs on swiss
+and one GameCube disc only.

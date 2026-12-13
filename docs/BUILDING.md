@@ -166,7 +166,7 @@ Only `waterbox/guest-toolchain.cmake` reads it.
 
 ### Patches
 
-`extern/dolphin` is pinned to pristine upstream. The 33 numbered patches in
+`extern/dolphin` is pinned to pristine upstream. The 34 numbered patches in
 `patches/` are applied to it by `waterbox/apply-patches.sh`. There is no
 separate step: `build-native.sh` and `build-guest.sh` both run it first.
 
@@ -178,7 +178,7 @@ The script judges the series as a whole:
 - If the working tree is pristine it applies the series and prints
   `applied: <patch>` for each.
 - If the working tree is exactly what the series leaves behind it prints
-  `already applied: all 33 patches` and changes nothing.
+  `already applied: all 34 patches` and changes nothing.
 - Anything in between is an error that names the files and prints the reset
   command.
 
@@ -367,6 +367,7 @@ already holds those two equal. Logs and dumps go to
 | `keybinds` | the package's key bindings become the frontend's defaults | - |
 | `turbo-states` | Chimera's turbo states check (`chimera-run --check-turbo-states 60,120`) on swiss, software renderer: a state stored after frames run without drawing is the one stored after them drawn | - |
 | `turbo-states:vulkan` | the same check on `vulkan-hw` with `--gpu`; fails when no Vulkan device was made | a Vulkan driver (`mesa-vulkan-drivers`) |
+| `turbo-states:opengl` | the same check on `opengl-hw` with `--gpu`; fails when no GL context reached the OpenGL backend, or when the renderer stopped on an alert | - |
 | `disc:frontend` | the same over a disc | the GameCube disc image in `tests/roms-local/` |
 | `settings:memcard` | a machine-shaping setting reaches the guest through the frontend | the same disc image |
 

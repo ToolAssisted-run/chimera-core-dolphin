@@ -1,0 +1,302 @@
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+@@ -1422,6 +1422,16 @@
+       WARN_LOG_FMT(VIDEO,
+                    "chimera: these GL objects came from another context ({}, now {}); rebuilding",
+                    s_chimera_saved_context, live);
++      // The staging textures' mappings, which states do not hold
++      // (AbstractStagingTexture.h), were the old context's, which is gone: they
++      // are forgotten BEFORE anything is let go of, so the teardown unmaps
++      // nothing. After a load the textures torn down are the loaded state's,
++      // and the table knows them only by address: kept, it would hand one the
++      // mapping of another object that stood at the same address in this
++      // process before the load. Every staging texture is made again below
++      // (the texture cache's pool and pending copies are let go of, the EFB
++      // caches are made again), and maps its buffer again.
++      AbstractStagingTexture::ChimeraForgetMappings();
+       // Everything the texture cache holds of the old context goes BEFORE the
+       // rebuild makes anything in the new one: a stale name deleted after that
+       // can be the name a new object was just given.
+@@ -1429,6 +1439,7 @@
+       gfx->ChimeraRebuildGLObjects();
+       if (efb_usable)
+         ChimeraRestoreShadow();
++      AbstractStagingTexture::ChimeraReportMappings();
+     }
+   }
+   s_chimera_saved_context = live;
+diff --git a/Source/Core/VideoBackends/OGL/OGLTexture.cpp b/Source/Core/VideoBackends/OGL/OGLTexture.cpp
+--- a/Source/Core/VideoBackends/OGL/OGLTexture.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLTexture.cpp
+@@ -410,6 +410,11 @@
+     : AbstractStagingTexture(type, config), m_target(target), m_buffer_name(buffer_name),
+       m_buffer_size(buffer_size)
+ {
++  // chimera: a persistent mapping is the driver's own pointer through Chimera's
++  // GPU bridge, another in every process, so it is kept out of states
++  // (AbstractStagingTexture.h). After a load the backend forgets every mapping
++  // before it lets go of its textures, and makes them all again (OGLGfx.cpp).
++  m_map_pointer.KeepOutOfStates();
+   m_map_pointer = map_ptr;
+   m_map_stride = map_stride;
+ }
+diff --git a/Source/Core/VideoCommon/AbstractStagingTexture.cpp b/Source/Core/VideoCommon/AbstractStagingTexture.cpp
+--- a/Source/Core/VideoCommon/AbstractStagingTexture.cpp
++++ b/Source/Core/VideoCommon/AbstractStagingTexture.cpp
+@@ -4,11 +4,193 @@
+ #include "VideoCommon/AbstractStagingTexture.h"
+ 
+ #include <algorithm>
++#include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ 
++#include <unistd.h>
++
+ #include "Common/Assert.h"
+ #include "VideoCommon/AbstractTexture.h"
+ 
++// chimera: memory no savestate holds. In the guest this is miniBox's
++// ECL_INVISIBLE (emulibc.h), the .ldata.invis section; the guest toolchain
++// (waterbox/guest-toolchain.cmake) is what defines CHIMERA_GUEST_VK. The native
++// reference has no savestates of its own to keep anything out of.
++#ifndef CHIMERA_IN_NO_STATE
++#ifdef CHIMERA_GUEST_VK
++#define CHIMERA_IN_NO_STATE __attribute__((section(".ldata.invis")))
++#else
++#define CHIMERA_IN_NO_STATE
++#endif
++#endif
++
++namespace
++{
++// chimera: the mappings kept out of states (MapPointer in the header), by the
++// address of the member that owns each: a guest address, the same in every run
++// of the same frames. A slot holds a mapping only while the texture is mapped:
++// unmapping it, or destroying the texture, frees the slot, and the OpenGL
++// backend empties the table when a load has replaced its context. A texture
++// holds one mapping, and Dolphin keeps a few dozen staging textures at most, so
++// the table never fills; if it ever did, the emulator stops with an error that
++// names it rather than give a texture another's mapping.
++struct ChimeraMapping
++{
++  const void* key;
++  char* value;
++};
++constexpr size_t CHIMERA_MAPPING_SLOTS = 4096;
++CHIMERA_IN_NO_STATE ChimeraMapping s_chimera_mappings[CHIMERA_MAPPING_SLOTS];
++CHIMERA_IN_NO_STATE size_t s_chimera_mappings_in_use;
++CHIMERA_IN_NO_STATE size_t s_chimera_mappings_most;
++CHIMERA_IN_NO_STATE size_t s_chimera_mappings_forgotten;  // by the last ChimeraForgetMappings
++
++// The report's line is put together here and written to standard error as it
++// is: printf would leave its digits on the stack, which a state holds, and the
++// number forgotten depends on what this process did before the load.
++CHIMERA_IN_NO_STATE char s_chimera_line[160];
++
++size_t ChimeraPut(size_t at, const char* text)
++{
++  while (*text && at < sizeof(s_chimera_line))
++    s_chimera_line[at++] = *text++;
++  return at;
++}
++
++size_t ChimeraPutNumber(size_t at, size_t n)
++{
++  size_t digits = 1;
++  for (size_t m = n; m >= 10; m /= 10)
++    digits++;
++  if (at + digits > sizeof(s_chimera_line))
++    return at;
++  for (size_t i = digits; i-- > 0; n /= 10)
++    s_chimera_line[at + i] = static_cast<char>('0' + n % 10);
++  return at + digits;
++}
++
++size_t ChimeraHome(const void* key)
++{
++  return (reinterpret_cast<uintptr_t>(key) >> 4) % CHIMERA_MAPPING_SLOTS;
++}
++
++// the slot that holds key; nullptr if none does
++ChimeraMapping* ChimeraFind(const void* key)
++{
++  for (size_t n = 0, i = ChimeraHome(key); n < CHIMERA_MAPPING_SLOTS;
++       n++, i = (i + 1) % CHIMERA_MAPPING_SLOTS)
++  {
++    if (s_chimera_mappings[i].key == key)
++      return &s_chimera_mappings[i];
++    if (!s_chimera_mappings[i].key)
++      return nullptr;
++  }
++  return nullptr;
++}
++
++void ChimeraInsert(const void* key, char* value)
++{
++  for (size_t n = 0, i = ChimeraHome(key); n < CHIMERA_MAPPING_SLOTS;
++       n++, i = (i + 1) % CHIMERA_MAPPING_SLOTS)
++  {
++    if (!s_chimera_mappings[i].key)
++    {
++      s_chimera_mappings[i] = {key, value};
++      if (++s_chimera_mappings_in_use > s_chimera_mappings_most)
++        s_chimera_mappings_most = s_chimera_mappings_in_use;
++      return;
++    }
++  }
++  static const char full[] = "chimera: the staging textures' mapping table is full (4096 slots): "
++                             "a mapped staging texture was never unmapped\n";
++  [[maybe_unused]] const ssize_t written = ::write(2, full, sizeof(full) - 1);
++  std::abort();
++}
++
++// Frees a slot. Linear probing finds a key by walking from its home slot to the
++// first empty one, so the entries after the freed slot that could not sit in
++// their own home slot are moved back into the gap (backward shift): no entry is
++// ever left behind an empty slot.
++void ChimeraErase(ChimeraMapping* slot)
++{
++  size_t gap = static_cast<size_t>(slot - s_chimera_mappings);
++  for (size_t j = (gap + 1) % CHIMERA_MAPPING_SLOTS; s_chimera_mappings[j].key;
++       j = (j + 1) % CHIMERA_MAPPING_SLOTS)
++  {
++    const size_t home = ChimeraHome(s_chimera_mappings[j].key);
++    // home cyclically in (gap, j]: the entry is found where it is
++    const bool stays = gap <= j ? (gap < home && home <= j) : (gap < home || home <= j);
++    if (!stays)
++    {
++      s_chimera_mappings[gap] = s_chimera_mappings[j];
++      gap = j;
++    }
++  }
++  s_chimera_mappings[gap] = {nullptr, nullptr};
++  s_chimera_mappings_in_use--;
++}
++}  // namespace
++
++AbstractStagingTexture::MapPointer::~MapPointer()
++{
++  if (m_kept_out)
++    *this = nullptr;
++}
++
++void AbstractStagingTexture::MapPointer::KeepOutOfStates()
++{
++  char* const pointer = m_here;
++  m_here = nullptr;
++  m_kept_out = true;
++  *this = pointer;
++}
++
++char* AbstractStagingTexture::MapPointer::get() const
++{
++  if (!m_kept_out)
++    return m_here;
++  const ChimeraMapping* const slot = ChimeraFind(this);
++  return slot ? slot->value : nullptr;
++}
++
++AbstractStagingTexture::MapPointer& AbstractStagingTexture::MapPointer::operator=(char* pointer)
++{
++  if (!m_kept_out)
++  {
++    m_here = pointer;
++    return *this;
++  }
++  ChimeraMapping* const slot = ChimeraFind(this);
++  if (pointer && slot)
++    slot->value = pointer;
++  else if (pointer)
++    ChimeraInsert(this, pointer);
++  else if (slot)
++    ChimeraErase(slot);
++  return *this;
++}
++
++void AbstractStagingTexture::ChimeraForgetMappings()
++{
++  for (ChimeraMapping& slot : s_chimera_mappings)
++    slot = {nullptr, nullptr};
++  s_chimera_mappings_forgotten = s_chimera_mappings_in_use;
++  s_chimera_mappings_in_use = 0;
++}
++
++void AbstractStagingTexture::ChimeraReportMappings()
++{
++  size_t at = ChimeraPut(0, "chimera: staging texture mappings: ");
++  at = ChimeraPutNumber(at, s_chimera_mappings_forgotten);
++  at = ChimeraPut(at, " of the old context forgotten, ");
++  at = ChimeraPutNumber(at, s_chimera_mappings_in_use);
++  at = ChimeraPut(at, " now, ");
++  at = ChimeraPutNumber(at, s_chimera_mappings_most);
++  at = ChimeraPut(at, " at most\n");
++  [[maybe_unused]] const ssize_t written = ::write(2, s_chimera_line, at);
++}
++
+ AbstractStagingTexture::AbstractStagingTexture(StagingTextureType type, const TextureConfig& c)
+     : m_type(type), m_config(c), m_texel_size(AbstractTexture::GetTexelSizeForFormat(c.format))
+ {
+diff --git a/Source/Core/VideoCommon/AbstractStagingTexture.h b/Source/Core/VideoCommon/AbstractStagingTexture.h
+--- a/Source/Core/VideoCommon/AbstractStagingTexture.h
++++ b/Source/Core/VideoCommon/AbstractStagingTexture.h
+@@ -29,8 +29,8 @@
+   StagingTextureType GetType() const { return m_type; }
+   size_t GetTexelSize() const { return m_texel_size; }
+ 
+-  bool IsMapped() const { return m_map_pointer != nullptr; }
+-  char* GetMappedPointer() const { return m_map_pointer; }
++  bool IsMapped() const { return m_map_pointer.get() != nullptr; }
++  char* GetMappedPointer() const { return m_map_pointer.get(); }
+   size_t GetMappedStride() const { return m_map_stride; }
+   // Copies from the GPU texture object to the staging texture, which can be mapped/read by the CPU.
+   // Both src_rect and dst_rect must be with within the bounds of the the specified textures.
+@@ -79,6 +79,13 @@
+   void WriteTexels(const MathUtil::Rectangle<int>& rect, const void* in_ptr, u32 in_stride);
+   void WriteTexel(u32 x, u32 y, const void* in_ptr);
+ 
++  // chimera: forgetting every mapping kept out of states, which the OpenGL
++  // backend does when a load has replaced its context (OGLGfx.cpp); and a line
++  // on standard error saying how many it forgot, how many there are now, and
++  // the most there have been in this process.
++  static void ChimeraForgetMappings();
++  static void ChimeraReportMappings();
++
+ protected:
+   bool PrepareForAccess();
+ 
+@@ -86,7 +93,32 @@
+   const TextureConfig m_config;
+   const size_t m_texel_size;
+ 
+-  char* m_map_pointer = nullptr;
++  // chimera: where the texture is mapped. The OpenGL backend maps its buffers
++  // once, persistently, and through Chimera's GPU bridge such a mapping is the
++  // driver's own pointer: another address in every process. Kept in the object,
++  // it made two processes that played the same frames store different states.
++  // So a backend can keep it out of states (KeepOutOfStates): it is then held
++  // in a table in memory no state holds, by this member's address
++  // (AbstractStagingTexture.cpp), and the object holds none of it. The other
++  // backends keep it here, as before.
++  class MapPointer
++  {
++  public:
++    MapPointer() = default;
++    MapPointer(const MapPointer&) = delete;
++    MapPointer& operator=(const MapPointer&) = delete;
++    ~MapPointer();
++
++    void KeepOutOfStates();
++    char* get() const;
++    MapPointer& operator=(char* pointer);
++    operator char*() const { return get(); }
++
++  private:
++    char* m_here = nullptr;  // the mapping, when it is kept in the object
++    bool m_kept_out = false;
++  };
++  MapPointer m_map_pointer;
+   size_t m_map_stride = 0;
+ 
+   bool m_needs_flush = false;

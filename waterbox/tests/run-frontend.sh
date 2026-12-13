@@ -160,10 +160,8 @@ fi
 # vulkan-hw with --gpu (lavapipe on a machine with no card), the same movie.
 # It passes since Chimera 414da0c9, whose Vulkan bridge keeps the driver's own
 # numbers (structure padding, the memory budget) out of the guest's memory.
-# Not on opengl-hw: Dolphin's staging textures keep the driver's pointers to
-# their persistent mappings, which differ in every process (docs/PLAN.md,
-# 2026-12-12). With a Vulkan driver installed, a check that ran without a
-# Vulkan device fails.
+# With a Vulkan driver installed, a check that ran without a Vulkan device
+# fails.
 if ! ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json 2>/dev/null | grep -q .; then
 	report "turbo-states:vulkan" SKIP "no Vulkan driver on this machine"
 else
@@ -179,6 +177,30 @@ else
 		[ -n "$turbo_where" ] || turbo_where="$(tail -1 "$tp/check-vk" | cut -c1-120)"
 		report "turbo-states:vulkan" FAIL "$turbo_same of 2 the same; differs: $turbo_where (see $tp/check-vk)"
 	fi
+fi
+
+# --- 1d. the same check on the GPU, with the OpenGL renderer ----------------
+# opengl-hw with --gpu (llvmpipe on a machine with no card), the same movie.
+# It passes since the staging textures keep the driver's pointers to their
+# persistent mappings out of states (patch 0034; docs/PLAN.md, 2026-12-13).
+# It fails when no GL context was handed to the OpenGL backend, and when the
+# renderer stopped on an alert during the check (all but the warning every
+# load gives: the bridge has no shared context for a shader compiler thread).
+"$crun" --new-project "$tp/swiss-gl.chimeraProject" "$package" "$tp/$(basename "$swiss")" "$tp/movie.txt" --settings '{"renderer": "opengl-hw"}' >> "$tp/log" 2>&1
+"$crun" --project "$tp/swiss-gl.chimeraProject" "$package" --gpu --check-turbo-states 60,120 > "$tp/check-gl" 2>&1
+turbo_rc=$?; turbo_same="$(grep -c ': the same' "$tp/check-gl")"
+gl_alert="$(grep -a '^\[alert\]' "$tp/check-gl" | grep -v 'Failed to create shared context for shader compiling' | head -1 | cut -c1-100)"
+if ! grep -aq "^chimera gl: [0-9]" "$tp/check-gl" || ! grep -aq "^\[driver\] video backend: OGL" "$tp/check-gl"; then
+	report "turbo-states:opengl" FAIL "no GL context reached the OpenGL backend: $(grep -a -m1 "^chimera gl: \|video backend" "$tp/check-gl" | cut -c1-100) (see $tp/check-gl)"
+elif [ -n "$gl_alert" ]; then
+	report "turbo-states:opengl" FAIL "the renderer stopped: $gl_alert (see $tp/check-gl)"
+elif [ "$turbo_rc" = 0 ] && [ "$turbo_same" = 2 ]; then
+	report "turbo-states:opengl" PASS "the same at frames 60 and 120 of swiss on opengl-hw, drawn or not"
+else
+	turbo_where="$(sed -n 's/^turbo-states   [^:]*: //p' "$tp/check-gl" | sort -u | head -3 | paste -sd, -)"
+	[ -n "$turbo_where" ] || turbo_where="$(grep -a '^turbo-states   ' "$tp/check-gl" | sort -u | head -3 | cut -c16- | paste -sd, -)"
+	[ -n "$turbo_where" ] || turbo_where="$(tail -1 "$tp/check-gl" | cut -c1-120)"
+	report "turbo-states:opengl" FAIL "$turbo_same of 2 the same; differs: $turbo_where (see $tp/check-gl)"
 fi
 
 # --- 2. a commercial disc through the frontend ------------------------------
