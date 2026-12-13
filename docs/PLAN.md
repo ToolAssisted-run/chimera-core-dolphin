@@ -1117,3 +1117,69 @@ rebuild and 4 at most; Chimera's test-packages 0 failed. Not proved: no
 real card, only llvmpipe; not Windows or macOS; a full table was never
 made on purpose (it would need another build); the stress runs on swiss
 and one GameCube disc only.
+
+## The stress run's 32 bytes were not seen again (2026-12-13)
+
+On 2026-12-12, in the stress run made for the section above (Pro Rally
+2002, 900 frames with nothing pressed, Internal Resolution 2x, a state
+every 30 frames, 400 loads at random, each followed by two frames drawn,
+then the earliest state and the movie to the end), the state at frame 900
+differed from that of a run with one load in 32 bytes in 3 places: musl's
+allocator's bins (`mal`) and two blocks on the heap. The package from
+before 5a7ac38 differed in the same 3 places. A load puts back all of the
+guest's memory that a state holds, so a difference like this could only
+come from what a state does not hold (the guest's invisible memory, the
+host's side of Chimera's GPU bridge) or from timing.
+
+**Not reproduced.** The same method was run again with a new copy of
+`chimera-run` that does the loop: a state kept at frame 0 and every 30
+frames, loads at random with a fixed seed, two frames drawn after each,
+then the earliest state, the movie to frame 900, and the state at frame
+900 written out. The package was 5a7ac38 built in chimera-dev (sha1
+690714feadbd41b44743802fbe72036e79c82a4b), Chimera the shared build at
+414da0c9, `opengl-hw` with `--gpu` on llvmpipe, on jaffanator01. Each
+run's state at frame 900 was compared with that of a run with one load,
+with `cmp` and with Chimera's state difference, which names every place
+that differs. Six runs of 400 loads:
+
+| States kept from | Seed | Computer | State at frame 900 | Rebuilds | Bytes apart |
+|---|---|---|---|---|---|
+| frame 0 | 7 | idle | 79,763,948 bytes | 401 | 0 |
+| frame 0 | 1 | idle | 79,763,948 bytes | 401 | 0 |
+| frame 0 | 2 | idle | 79,763,948 bytes | 401 | 0 |
+| frame 0 | 3 | idle | 79,763,948 bytes | 401 | 0 |
+| frame 30 (none at 0) | 7 | idle | 84,953,580 bytes | 401 | 0 |
+| frame 0 | 4 | busy | 79,763,948 bytes | 401 | 0 |
+
+"Rebuilds" are the renderer's GL objects made again after a load: one per
+load, and one for the last load of the earliest state. "Busy" is the run
+held to 4 processor cores with 8 endless loops on the same 4; it took 724 s
+against 247 to 305 s for the idle runs whose times were kept. The run from frame 30 was compared with its own
+one-load run. Four more one-load runs were the same bytes as the first:
+one repeated as it was, one with llvmpipe drawing on the calling thread
+(`LP_NUM_THREADS=0`), one with 2 drawing threads (`LP_NUM_THREADS=2`), and
+one on the 4 busy cores. In the first run of 400 loads every rebuild
+printed the same line, "staging texture mappings: 3 of the old context
+forgotten, 2 now, 4 at most", and no run raised an alert but the warning
+every start gives (no shared context for compiling shaders).
+
+**Ruled out:**
+
+- The GL context ids that the rebuild names in its warning (`WARN_LOG_FMT`
+  in `OGLGfx.cpp`). Dolphin formats a log line only when its type is on;
+  the types are off and the core logs at LINFO, so the line is never made
+  and nothing of it reaches the heap.
+- The GPU bridge's copies of mapped buffers in the guest's memory: the
+  bridge drops them when a load brings a new GL context.
+- llvmpipe's drawing threads and a busy computer: the runs above with 0
+  and 2 threads and on busy cores gave the same bytes.
+
+Not looked at: a real graphics card, Vulkan, and the package from before
+5a7ac38 (the earlier run had it show the same 3 places).
+
+**What could not be done.** The earlier copy of `chimera-run` and the
+states it wrote no longer exist: its folder was removed once 5a7ac38 was
+pushed. So the 3 places could not be looked at again, and the two copies
+could not be compared. A difference between the two copies, or in what
+else the computer was doing, is the likeliest cause left; that was not
+shown. The copy used here is not kept either.
