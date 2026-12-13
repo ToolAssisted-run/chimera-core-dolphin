@@ -15,7 +15,7 @@ also built natively as a reference, and the gate holds the two byte-identical.
 - `waterbox/build-native.sh`, `native.mk` - the native reference: `build/native`, then `waterbox/obj-native/run-native`.
 - `waterbox/build-guest.sh`, `guest.mk`, `build-core.sh` - the guest: `build/guest`, then `waterbox/bin/core.wbx` and `waterbox/bin/run-wbx`. `build-package.sh` runs them and writes the package.
 - `waterbox/dolphin-driver.cpp`, `dolphin-driver.h` - the adapter both flavors share.
-- `waterbox/wbx-entry.cpp` - the guest ABI (guest only); `run-native.cpp` is its native twin; `run-wbx.c` drives `core.wbx` from the host.
+- `waterbox/wbx-entry.cpp` - the guest ABI (guest only); `run-native.cpp` is its native twin (it also makes the gate's test `.wad` files, `--make-wad`, so no title is committed); `run-wbx.c` drives `core.wbx` from the host.
 - `waterbox/gl-shim.cpp`, `gl-host.c`, `gl-entry-points.txt`, `glad/` - the GPU bridge: guest end, host end, the entry points, the vendored loader.
 - `waterbox/vk-shim.cpp` - the guest end of Chimera's Vulkan bridge, for the `vulkan-hw` renderer. Its two halves are miniBox's (`source/vk`), generated into `waterbox/generated-vk/` at build time.
 - `waterbox/ram-nand.cpp`, `guest-syscalls.cpp`, `host-stubs.cpp`, `zip-reader.*` - the Wii NAND in guest memory, and what a sandbox answers differently.

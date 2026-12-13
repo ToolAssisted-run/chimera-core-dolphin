@@ -314,6 +314,8 @@ committed as `tests/roms/swiss_r2092.dol`. So tier 1 runs from a fresh clone:
 | lag | the Lag Frames setting reaches the sandbox: native == sandbox with it set |
 | cpu core `interpreter`, `cached-interpreter` | each is flavor-equal and survives rerecording (the default, `jit`, is what the other legs run) |
 | ports | a second controller is a different machine, equal across flavors |
+| sideways | a Wii program of three instructions, written by the test script, is booted, and Dolphin's emulated Wii Remote is asked what it reports with each d-pad direction held: with port 1 at `wii-remote-sideways` the movie's Up, Down, Left and Right are the Wii Remote's Right, Left, Up and Down, and with `wii-remote` they are its own; the sandbox takes the value and refuses one that is no device (chimera#820) |
+| wads | `run-native --make-wad` makes two titles: a channel whose content is that program, and a title of type 00010005 (downloadable content) with two contents. Booted with the content after it in the Game slot, the content's ticket and both contents are found by the machine's ES after the boot, natively and in the sandbox; the channel alone installs nothing more; a file that is no `.wad` is not used; a `.wad` cut short is a load error, not an install of title 0 (chimera#820) |
 | gpu | the OpenGL backend through the GPU bridge: native == sandbox on this driver, and every opcode the guest sent was answered |
 | options:config, options:names, options:crisp | the nine emulation options reach Dolphin's config, the sandbox reads every one, and Internal Resolution above 1x hands out the larger picture |
 
@@ -327,11 +329,11 @@ Skipped without content or without Chimera:
 | disc | a GameCube disc image at the path the `disc=` line at the top of `run-gate.sh` names, under `tests/roms-local/`, or `DOLPHIN_DISC` |
 | lag (picture) | the same disc: with Lag Frames at "picture" (the default), some of 600 frames and not all made no new picture; at "controller" none is lag; the machine is the same under both; native == sandbox (chimera#292) |
 | discs | the same disc: Disc Swap held for 60 frames, closing on the project's second disc (the same image under another name), changes the run, the same natively, in the sandbox and with a state around every frame; a second "disc" that is no disc leaves the lid up (chimera#286) |
-| wii disc, wii rerecord, machine, widescreen, wii save refusal, wii save round-trip, wii controllers | a Wii disc image: `DOLPHIN_WII_DISC`, or the path the `wiidisc=` line names. The wii controllers leg: a Wii Remote, one with a Nunchuk and one with a Classic Controller are each another machine than a GameCube controller, A, C and a, the pointer, Shake and the tilt reach the game (native == sandbox), a state around every frame changes nothing with a Wii Remote, and a GameCube game refuses a Wii Remote (chimera#285) |
+| wii disc, wii rerecord, machine, widescreen, wii save refusal, wii save round-trip, wii controllers | a Wii disc image: `DOLPHIN_WII_DISC`, or the path the `wiidisc=` line names. The wii controllers leg: a Wii Remote, one with a Nunchuk and one with a Classic Controller are each another machine than a GameCube controller, A, C and a, the pointer, Shake and the tilt reach the game (native == sandbox), a state around every frame changes nothing with a Wii Remote, Up on a Wii Remote held sideways reaches the game (chimera#820), and a GameCube game refuses a Wii Remote (chimera#285) |
 | triforce, triforce rerecord, triforce coin, triforce machine | `DOLPHIN_TRIFORCE`, a Triforce image |
 | fzero still-screen, fzero trigger | `DOLPHIN_FZERO`, a Triforce image whose game sits on a still screen and reads the analog triggers |
 | mkgp camera, mkgp route | `DOLPHIN_MKGP`, Mario Kart Arcade GP's image, and `DOLPHIN_SEGABOOT`, the Triforce's `segaboot.gcm` |
-| wad | `DOLPHIN_WAD`, a Wii channel `.wad` |
+| wad, wad+content | `DOLPHIN_WAD`, a Wii channel `.wad`. wad+content boots it with the wads leg's content `.wad` after it: ES finds the content after the boot, and 300 frames are the same natively, in the sandbox and with a state around every frame (chimera#820) |
 | gl:rebuild-at-zero, gl:picture-after-load, vk:picture-after-load | `chimera-run` and the installed package: `<chimera>/build/meson-linux/chimera-run` and `<chimera>/build/Cores/dolphin.chimeraCore` |
 | vk:bridge, vk:picture, vk:rerecord, vk:rewind, vk:internal-resolution, vk:picture-after-load | a Vulkan driver on this computer (Mesa's lavapipe will do); vk:picture-after-load also needs a Chimera at commit 4ca6e30 or later |
 
@@ -377,9 +379,15 @@ Game files are never in this repository or in the package. The user provides
 them. `waterbox/file_slots.json` and `waterbox/waterbox.config` are the
 declarations; this is what they say.
 
-- **Game**: exactly one file. A disc image (`.iso`, `.gcm`, or Dolphin's
-  `.rvz`), a homebrew executable (`.dol`, `.elf`), or a Wii channel (`.wad`),
-  which is installed into the console's NAND before the machine starts.
+- **Game**: up to eight files; the first is the one started. A disc image
+  (`.iso`, `.gcm`, or Dolphin's `.rvz`), a homebrew executable (`.dol`,
+  `.elf`), or a Wii channel (`.wad`), which is installed into the console's
+  NAND before the machine starts. After a disc, the further files are the
+  game's other discs (chimera#286). After a `.wad`, the further `.wad` files
+  - a WiiWare game's downloadable content, or other channels - are installed
+  into the NAND first, each as Dolphin's Tools > Install WAD does it, so that
+  the game finds them; a further file that is no `.wad` is not used
+  (chimera#820).
 - **Machine**: the `machine` setting says which console the project is:
   `gamecube` (the default), `wii` or `triforce`. An image of another machine
   is a load error.
@@ -402,6 +410,16 @@ with the same caveat; it needs a Chimera from commit 4ca6e30 on, and refuses
 to start where no Vulkan is handed over. `software` is Dolphin's software
 rasteriser, entirely inside the sandbox and byte-identical everywhere. Without
 a GPU `opengl-hw` falls back to `software`.
+
+The `port1` to `port4` settings say what each controller port holds:
+`none`, `gc-controller`, and on a Wii `wii-remote`, `wii-remote-sideways`,
+`wii-remote-nunchuk` or `classic-controller` (`port1` also has `auto`, its
+default: a GameCube controller on a GameCube, a Wii Remote on a Wii).
+`wii-remote-sideways` is a Wii Remote held sideways, for games such as Mega
+Man 9 that are played that way: it turns on Dolphin's own "Sideways Wii
+Remote" option for that Wii Remote, so the movie's Up is the direction the
+player sees as up (the Wii Remote's own Right), and the tilt turns with it.
+Its columns are those of `wii-remote` (chimera#820).
 
 ## Troubleshooting
 

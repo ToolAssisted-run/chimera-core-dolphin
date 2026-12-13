@@ -1183,3 +1183,129 @@ pushed. So the 3 places could not be looked at again, and the two copies
 could not be compared. A difference between the two copies, or in what
 else the computer was doing, is the likeliest cause left; that was not
 shown. The copy used here is not kept either.
+
+
+## A Wii Remote held sideways, and a channel's other .wad files (chimera#820, 2026-12-13)
+
+Issue 820: Mega Man 9, a WiiWare game, with its downloadable content (DLC)
+as a second .wad in the project's Game slot. Its directions were wrong and
+its DLC was not there. Both changes below are the contributor's choice
+(chimera#820), not the owner's; the owner reviews them.
+
+**A Wii Remote held sideways.** Mega Man 9 is played with the Wii Remote
+held sideways, and reads its d-pad turned a quarter: the button the player
+sees as up is the Wii Remote's own Right. Dolphin's emulated Wii Remote has
+an option for this, "Sideways Wii Remote" (`WiimoteEmu.cpp`: with it the
+d-pad's Up, Down, Left and Right give the Wii Remote's Right, Left, Up and
+Down, and the remote's orientation, so its tilt, turns a quarter too). The
+core never set it. The port settings have a new value,
+`wii-remote-sideways`: the same Wii Remote with that option on. Its movie
+columns are those of `wii-remote`, and Up in the movie is up as the player
+sees it. `auto` and every other value are unchanged, and the option is set
+off on every other Wii Remote, which is Dolphin's default, so a project made
+before is the same machine (measured below against the published package).
+The help texts of the four port settings say so in the 26 languages; the
+values have no labels of their own (none of the port values has one), so
+none was added.
+
+**A channel's other .wad files.** When the first file of the Game slot is a
+.wad, Dolphin installs it into the Wii's NAND for the session and starts it.
+The slot's further files were taken as discs to swap, and a program that is
+no disc has none, so they were not used at all. A game's DLC is a title of
+its own (type 00010005), which the game finds only in the NAND. Now, when a
+.wad is started, the slot's other .wad files are installed into the NAND
+first, in the slot's order, each the way Dolphin's own Tools > Install WAD
+does it (`WiiUtils::InstallWAD` through an IOS of its own, a permanent
+install, which also writes the two Wii Shop log files Mega Man 9 looks for
+before it loads DLC). Then the started .wad is installed and launched as
+before. This is all before the machine is built, the NAND is the core's
+memory (`ram-nand.cpp`), so the titles are in every state from the first
+one. After the boot the driver asks the machine's own ES for each title's
+ticket and contents and logs what it found; a title it cannot find, a file
+Dolphin cannot read as a .wad, or a failed install is a load error with its
+own text. Dolphin reads a .wad that is cut short as zeros past its end and
+would install that as title 0, so a .wad must hold a title and every byte
+of its contents to be installed. A project with one .wad installs nothing
+more. A further file that is no .wad is still not used, as before; it is
+now said in the log. A .wad after a disc is still a disc to swap (as
+before: the lid stays up on it); only a started .wad installs the others.
+
+The core gate makes its own two titles, so nothing is committed:
+`run-native --make-wad` writes a .wad from files, each one content, the
+title key encrypted with the Wii's common key that Dolphin's IOSC holds, and
+the whole signed with zeros, as Dolphin's Install WAD accepts. One is a
+channel whose content is a Wii program of three instructions the test
+script writes; the other a title of type 00010005 with two contents.
+
+**Tested** (jaffanator01, chimera-dev container, the core's gate script
+with the local Mortal Kombat Armageddon, Cruise Party and Pro Rally 2002;
+none of them is in the repository):
+
+- sideways leg: the gate's Wii program, booted with `--frames 0`, and
+  Dolphin's emulated Wii Remote asked what it reports with each direction
+  held. Upright: Up 0008, Down 0004, Left 0001, Right 0002 (Dolphin's own
+  bits). Sideways: Up 0002 (Right), Down 0001 (Left), Left 0008 (Up),
+  Right 0004 (Down). The sandbox takes `wii-remote-sideways` and refuses
+  `wii-remote-upside-down` as a bad setting. With the option's `SetValue`
+  taken out of the driver, the leg fails: the sideways Wii Remote reported
+  the upright bits.
+- wads leg: the content's ticket and 2 of 2 contents are found by ES after
+  the boot, natively and in the sandbox. With `InstallOtherWads` made to
+  return at once, the leg fails ("natively the content is not in the NAND
+  after the boot"). The first run of the leg also failed on a .wad cut to
+  its first 1000 bytes, which Dolphin installed as title 0 (the check
+  above was added for it).
+- the Wii controllers leg (MK Armageddon) has two more cases,
+  `wii-remote-sideways` alone and with Up held: native == sandbox, and Up
+  held changes the run.
+- wad+content leg: Cruise Party with the gate's content .wad after it,
+  300 frames: native == sandbox == a state saved and loaded around every
+  frame, and ES finds the content after the boot.
+- Existing projects are the same machine: the published package (nightly
+  2026-12-13, f7912a93) and this one, each `core.wbx` run by the same
+  `run-wbx`, RAM, picture, sound and lag compared every frame, with
+  presses on several columns, were the same in all 8 runs: the swiss
+  homebrew program with one GameCube controller and with two (600 frames
+  each), MK Armageddon with `port1` at `auto`, `wii-remote`,
+  `wii-remote-nunchuk`, `classic-controller` and `gc-controller` (900
+  frames each, with some of the Wii Remote's and the Nunchuk's axes
+  moved too), and Cruise Party alone (900 frames). This was measured on
+  the build before the check for a cut-short .wad was added; that check
+  runs only when a .wad is started with other .wad files after it.
+
+**Is a Wii Remote's press later than a GameCube controller's?** The issue
+also said the Wii Remote felt late. Mega Man 9 is not here, so MK
+Armageddon was used, natively: a press of A or of Start, held 3 frames, at
+frame P, with a GameCube controller and with a Wii Remote, each against a
+run of its own with nothing pressed. With both controllers, Start at
+frames 2000, 2100, 2150 and 2210 changes the RAM in the frame it is
+pressed and the picture 56 frames later, for both alike. Before frame 1800
+the game does not read the GameCube controller at all (no change); a Wii
+Remote's A at frame 600 changes the RAM at once and the picture 3 frames
+later. So in this game neither reaches the game later, and the core's
+input timing is not changed. Not measured: Mega Man 9 itself, and whether
+the wrong directions (above) are what felt late.
+
+**The 64 GiB the log asks for.** The issue's miniBox log shows `[mmap]
+65536 MiB wanted; arena 2560 MiB` refused, four times. It is Dolphin's
+JIT: `JitBaseBlockCache::Init` reserves a 64 GiB table of entry points
+(`FAST_BLOCK_MAP_SIZE`, `Config::MAIN_LARGE_ENTRY_POINTS_MAP`, on by
+default) for the `jit` and `cached-interpreter` CPU cores (`interpreter`
+asks for nothing: measured, one refused request per start with the first
+two, none with the third). Dolphin handles the refusal: the table stays
+unmade, and the JIT looks blocks up in its small table of 64K entries
+instead, with the dispatcher that goes with it. So it costs nothing to the
+machine, which is the same either way (the gate's native == sandbox legs),
+only a little speed; outside the sandbox the 64 GiB reservation succeeds,
+so the native runner uses the large table. It is a log line, not a fault,
+and the core is not changed for it.
+
+To see what the large table is worth, a native runner with it turned on
+and off by a variable ran MK Armageddon for 1800 frames twice each way
+(the JIT, nothing pressed): off 263.8 s and 197.8 s, on 209.3 s and
+252.0 s, the same machine at frame 1800 every time. The computer was
+busy with other work (a load near 130), so the difference, if any, is
+smaller than the noise; it was not measured on a quiet computer or in
+the sandbox. Turning the table off in the core
+(`MAIN_LARGE_ENTRY_POINTS_MAP` in its config layer) would only end the
+log line; that is left for the owner to decide.

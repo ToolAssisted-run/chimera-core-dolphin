@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -52,6 +53,8 @@
 #include "Core/HW/WiimoteEmu/Extension/Nunchuk.h"
 #include "Core/HW/WiimoteEmu/WiimoteEmu.h"
 #include "InputCommon/ControllerEmu/ControlGroup/Attachments.h"
+#include "InputCommon/ControllerEmu/ControlGroup/ControlGroup.h"
+#include "InputCommon/ControllerEmu/Setting/NumericSetting.h"
 #include "InputCommon/InputConfig.h"
 #include "InputCommon/GCPadStatus.h"
 #include "Core/Config/GraphicsSettings.h"
@@ -68,6 +71,10 @@
 #include "Core/IOS/FS/FileSystem.h"
 #include "Core/IOS/IOS.h"
 #include "Core/IOS/Uids.h"
+#include "Core/IOS/ES/ES.h"
+#include "Core/IOS/ES/Formats.h"
+#include "Core/WiiUtils.h"
+#include "DiscIO/VolumeWad.h"
 #include "zip-reader.h"
 
 #include "dolphin-driver.h"
@@ -174,6 +181,12 @@ enum class PortDevice : uint8_t
 };
 static PortDevice s_port_device[4] = {PortDevice::GameCube, PortDevice::None, PortDevice::None,
                                       PortDevice::None};
+// A Wii Remote held sideways (chimera#820): Dolphin's own "Sideways Wii
+// Remote" option for that port's Wii Remote. Games such as Mega Man 9 are
+// played that way, and read the d-pad turned a quarter: with the option, Up
+// is the direction the player sees as up (the Wii Remote's own Right), as in
+// Dolphin, and the tilt turns with it. The port's columns are a Wii Remote's.
+static bool s_sideways[4];
 static bool IsWiiDevice(PortDevice d)
 {
   return d == PortDevice::WiiRemote || d == PortDevice::WiiRemoteNunchuk || d == PortDevice::Classic;
@@ -641,6 +654,95 @@ void chimera_dolphin_set_wii_savedata(const char* zip_path)
   s_wii_savedata_zip = zip_path ? zip_path : "";
 }
 
+// ---- a channel's other .wad files (chimera#820) ------------------------------
+// A WiiWare or Virtual Console game boots from its .wad, which Dolphin installs
+// into the Wii's NAND for the session. Its downloadable content, or another
+// channel, is a .wad of its own (Mega Man 9's DLC is a title of type 00010005),
+// and a game finds it only in the NAND. So when a .wad boots, the project's
+// other .wad files, in the Game slot's order, are installed first: before the
+// machine is built, each the way Dolphin's own Tools > Install WAD does it
+// (WiiUtils::InstallWAD, a permanent install through an IOS of its own), and
+// then the booted .wad is installed and started as before. The NAND is the
+// core's memory (ram-nand.cpp), so they are part of the machine from its first
+// instruction and every state holds them. A project with one .wad installs
+// nothing more. A file that is no .wad is not used, as before.
+static std::vector<std::pair<u64, std::string>> s_wad_titles;
+
+static std::string BaseName(const std::string& path)
+{
+  const size_t slash = path.find_last_of('/');
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+static bool InstallOtherWads()
+{
+  for (int i = 0; i < s_disc_count; i++)
+  {
+    const std::string path = s_discs[i];
+    const std::string name = BaseName(path);
+    std::string ext = name.size() > 4 ? name.substr(name.size() - 4) : "";
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (ext != ".wad")
+    {
+      fprintf(stderr, "[driver] %s is no .wad; a project that starts a .wad installs only .wad files, so it is not used\n",
+              name.c_str());
+      continue;
+    }
+    // Dolphin reads a cut-short .wad as zeros past its end and would install
+    // that, as title 0: the file must hold a title and all of its contents.
+    const std::unique_ptr<DiscIO::VolumeWAD> wad = DiscIO::CreateWAD(path);
+    const std::vector<IOS::ES::Content> contents =
+        wad ? wad->GetTMD().GetContents() : std::vector<IOS::ES::Content>{};
+    const std::vector<u64> offsets = wad ? wad->GetContentOffsets() : std::vector<u64>{};
+    u8 last_byte;
+    if (!wad || !wad->GetTMD().IsValid() || !wad->GetTicket().IsValid() ||
+        wad->GetTMD().GetTitleId() == 0 || contents.empty() || offsets.size() != contents.size() ||
+        !wad->Read(offsets.back() + std::max<u64>(contents.back().size, 1) - 1, 1, &last_byte,
+                   DiscIO::PARTITION_NONE))
+    {
+      s_error = std::string("error.wad_not_read" TEXT_ARG) + name;
+      return false;
+    }
+    const u64 title = wad->GetTMD().GetTitleId();
+    {
+      IOS::HLE::Kernel ios;
+      if (!WiiUtils::InstallWAD(ios, *wad, WiiUtils::InstallType::Permanent))
+      {
+        s_error = std::string("error.wad_not_installed" TEXT_ARG) + name;
+        return false;
+      }
+    }
+    s_wad_titles.emplace_back(title, name);
+    fprintf(stderr, "[driver] installed %s into the NAND: title %016llx, %zu content(s)\n", name.c_str(),
+            static_cast<unsigned long long>(title), wad->GetTMD().GetContents().size());
+  }
+  return true;
+}
+
+// After the boot: each title installed above is still in the NAND, and the
+// machine's own ES finds its ticket and its contents, as the game will ask it.
+static bool OtherWadsSeen()
+{
+  if (s_wad_titles.empty())
+    return true;
+  auto& es = Sys().GetIOS()->GetESCore();
+  for (const auto& [title, name] : s_wad_titles)
+  {
+    const IOS::ES::TMDReader tmd = es.FindInstalledTMD(title);
+    const bool ticket = es.FindSignedTicket(title).IsValid();
+    const size_t stored =
+        tmd.IsValid() ? es.GetStoredContentsFromTMD(tmd, IOS::HLE::ESCore::CheckContentHashes::Yes).size() : 0;
+    if (!tmd.IsValid() || !ticket || stored != tmd.GetContents().size())
+    {
+      s_error = std::string("error.wad_not_seen" TEXT_ARG) + name;
+      return false;
+    }
+    fprintf(stderr, "[driver] title %016llx (%s): ES finds its ticket and %zu of %zu content(s) after the boot\n",
+            static_cast<unsigned long long>(title), name.c_str(), stored, tmd.GetContents().size());
+  }
+  return true;
+}
+
 // Pump host-side jobs until the machine reports the wanted state. Under
 // miniBox green threads the yield is what lets the EmuThread run at all.
 // Returns false if the machine instead lands in a terminal state - a boot
@@ -864,7 +966,8 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
   }
   // A disc image boots from the drive: it is the first of the project's
   // discs, the one in when the machine is switched on. A program (.dol,
-  // .elf, .wad) is no disc, and the lid stays shut on an empty drive.
+  // .elf, .wad) is no disc, and the lid stays shut on an empty drive; when it
+  // is a .wad, the project's other .wad files go into the NAND first.
   if (std::holds_alternative<BootParameters::Disc>(boot->parameters))
   {
     if (s_disc_count == kMaxDiscs)
@@ -875,6 +978,8 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
   }
   else
   {
+    if (std::holds_alternative<DiscIO::VolumeWAD>(boot->parameters) && !InstallOtherWads())
+      return 0;
     s_disc_count = 0;
   }
   // BootManager owns the whole boot ritual (config game layers, SYSCONF
@@ -919,6 +1024,9 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
   SetUpWiiControllers();
   // the saves the project starts from, before the machine is sealed
   if (!SeedWiiSaves())
+    return RefuseRunningMachine();
+  // the .wad files installed before the boot are there for the game
+  if (!OtherWadsSeen())
     return RefuseRunningMachine();
   fprintf(stderr, "[driver] video backend: %s\n",
           g_video_backend ? g_video_backend->GetConfigName().c_str() : "(none)");
@@ -1384,6 +1492,7 @@ void chimera_dolphin_set_port(int port, int present)
   {
     s_port_present[port] = present != 0;
     s_port_device[port] = present ? PortDevice::GameCube : PortDevice::None;
+    s_sideways[port] = false;
   }
 }
 
@@ -1395,12 +1504,14 @@ int chimera_dolphin_set_port_device(int port, const char* name)
   {
     const char* name;
     PortDevice device;
+    bool sideways;
   } kDevices[] = {
-      {"none", PortDevice::None},
-      {"gc-controller", PortDevice::GameCube},
-      {"wii-remote", PortDevice::WiiRemote},
-      {"wii-remote-nunchuk", PortDevice::WiiRemoteNunchuk},
-      {"classic-controller", PortDevice::Classic},
+      {"none", PortDevice::None, false},
+      {"gc-controller", PortDevice::GameCube, false},
+      {"wii-remote", PortDevice::WiiRemote, false},
+      {"wii-remote-sideways", PortDevice::WiiRemote, true},
+      {"wii-remote-nunchuk", PortDevice::WiiRemoteNunchuk, false},
+      {"classic-controller", PortDevice::Classic, false},
   };
   for (const auto& d : kDevices)
   {
@@ -1408,6 +1519,7 @@ int chimera_dolphin_set_port_device(int port, const char* name)
     {
       s_port_device[port] = d.device;
       s_port_present[port] = d.device == PortDevice::GameCube;
+      s_sideways[port] = d.sideways;
       return 1;
     }
   }
@@ -1550,9 +1662,26 @@ static std::optional<ControlState> ClassicOverride(int port, std::string_view gr
   return std::nullopt;
 }
 
-// Each Wii port's Wii Remote: its extension, and the movie as its input. With
-// a Classic Controller the Wii Remote's own buttons are not driven: the port's
-// A, B, the d-pad and the rest are the Classic's.
+// Dolphin's "Sideways Wii Remote" option of one Wii Remote, set as the
+// option's own setting is (Dolphin keeps no other handle on it). False if
+// Dolphin has no such option, which the gate's sideways leg would show.
+static bool SetSideways(WiimoteEmu::Wiimote* remote, bool sideways)
+{
+  auto* const options = remote->GetWiimoteGroup(WiimoteEmu::WiimoteGroup::Options);
+  for (const auto& setting : options->numeric_settings)
+  {
+    if (strcmp(setting->GetININame(), WiimoteEmu::Wiimote::SIDEWAYS_OPTION) != 0 ||
+        setting->GetType() != ControllerEmu::SettingType::Bool)
+      continue;
+    static_cast<ControllerEmu::NumericSetting<bool>*>(setting.get())->SetValue(sideways);
+    return true;
+  }
+  return false;
+}
+
+// Each Wii port's Wii Remote: its extension, which way it is held, and the
+// movie as its input. With a Classic Controller the Wii Remote's own buttons
+// are not driven: the port's A, B, the d-pad and the rest are the Classic's.
 static void SetUpWiiControllers()
 {
   for (int i = 0; i < 4; i++)
@@ -1568,6 +1697,9 @@ static void SetUpWiiControllers()
                                                            WiimoteEmu::ExtensionNumber::NONE;
     attachments->SetSelectedAttachment(extension);
     remote->GetMotionPlusSetting().SetValue(false);
+    if (!SetSideways(remote, s_sideways[i]) && s_sideways[i])
+      fprintf(stderr, "[driver] this Dolphin has no \"%s\" option; port %d is held upright\n",
+              WiimoteEmu::Wiimote::SIDEWAYS_OPTION, i + 1);
     if (s_port_device[i] == PortDevice::Classic)
       remote->SetInputOverrideFunction(
           [](std::string_view, std::string_view, ControlState) -> std::optional<ControlState> {
@@ -1587,6 +1719,21 @@ static void SetUpWiiControllers()
         return ClassicOverride(i, g, c);
       });
   }
+}
+
+// The buttons a port's Wii Remote reports now, as Dolphin's emulated Wii Remote
+// makes them from the movie (its d-pad turned when it is held sideways): the
+// gate's proof of which way a port is held. Asking reads the movie's buttons
+// once more; whether the frame read its controller is left as it was.
+int chimera_dolphin_wii_remote_buttons(int port)
+{
+  if (port < 0 || port >= 4 || !IsWiiDevice(s_port_device[port]))
+    return -1;
+  const bool was_read = s_input_read;
+  auto* const remote = static_cast<WiimoteEmu::Wiimote*>(Wiimote::GetConfig()->GetController(port));
+  const int buttons = remote->GetCurrentlyPressedButtons().hex;
+  s_input_read = was_read;
+  return buttons;
 }
 
 int chimera_dolphin_port_present(int port)

@@ -156,6 +156,77 @@ if cmp -s "$work/pp-n.txt" "$work/pp-g.txt" && ! cmp -s "$work/pp-n.txt" "$work/
 	PASS "ports leg - a second controller is a different machine, equal across flavors"
 else FAIL "ports leg"; fi
 
+# ---- a Wii program written here (chimera#820) --------------------------------
+# Three instructions: a branch to itself, then one Dolphin reads to tell a
+# Wii program from a GameCube one (mtspr HID4, r0), never run. It never sets
+# up the video, so no frame of it ever ends; the legs below ask the machine
+# what they need right after the boot (--frames 0).
+python3 - "$work/wii.dol" <<'PYDOL'
+import struct, sys
+code = struct.pack(">3I", 0x48000000, 0x7C13FBA6, 0) + bytes(20)
+hdr = bytearray(0x100)
+struct.pack_into(">I", hdr, 0x00, 0x100)          # text 0: where it is in the file
+struct.pack_into(">I", hdr, 0x48, 0x80004000)     # text 0: its address
+struct.pack_into(">I", hdr, 0x90, len(code))      # text 0: its size
+struct.pack_into(">I", hdr, 0xE0, 0x80004000)     # the entry point
+open(sys.argv[1], "wb").write(bytes(hdr) + code)
+PYDOL
+# nat0 <dir> <args...>, wbx0 <args...>: boot, run no frame, keep all that was said
+nat0() { d="$1"; shift; rm -rf "$work/$d"; "$here/obj-native/run-native" --sys "$sys" --user "$work/$d" --frames 0 "$@" 2>&1; }
+wbx0() { "$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$sys" --frames 0 "$@" 2>&1; }
+
+# ---- a Wii Remote held sideways (chimera#820) --------------------------------
+# Mega Man 9 and other games are played with the Wii Remote sideways and read
+# its d-pad turned a quarter. "wii-remote-sideways" sets Dolphin's own
+# "Sideways Wii Remote" option for the port's Wii Remote: the wire's Up is
+# then the Wii Remote's Right, Down its Left, Left its Up and Right its Down,
+# which is up, down, left and right as the player holds it; "wii-remote"
+# leaves them as they are. The native runner asks Dolphin's emulated Wii
+# Remote what it reports with each direction held (Left 0001, Right 0002,
+# Down 0004, Up 0008); the sandbox must take the value, and refuse one that is
+# no device.
+wiipad() { nat0 "$1" --machine wii --port "1=$2" --print-wii-buttons "$work/wii.dol" | sed -n 's/^wiiremote //p' | tr '\n' ' '; }
+upright="$(wiipad wbu wii-remote)"
+sideways="$(wiipad wbs wii-remote-sideways)"
+boxside="$(wbx0 --settings '{"machine":"wii","port1":"wii-remote-sideways"}' "$work/wii.dol" | grep -o 'error\.[a-z_]*' | head -1)"
+boxbad="$(wbx0 --settings '{"machine":"wii","port1":"wii-remote-upside-down"}' "$work/wii.dol" | grep -o 'error\.bad_setting' | head -1)"
+if [ "$upright" != "up 0008 down 0004 left 0001 right 0002 " ]; then FAIL "sideways leg - an upright Wii Remote reports [$upright]"
+elif [ "$sideways" != "up 0002 down 0001 left 0008 right 0004 " ]; then FAIL "sideways leg - a sideways Wii Remote reports [$sideways], want up 0002 down 0001 left 0008 right 0004"
+elif [ -n "$boxside" ]; then FAIL "sideways leg - the sandbox refused wii-remote-sideways: $boxside"
+elif [ -z "$boxbad" ]; then FAIL "sideways leg - the sandbox took a port value that is no device"
+else PASS "sideways leg - held sideways, the wire's Up, Down, Left and Right are the Wii Remote's Right, Left, Up and Down, and upright they are its own; the sandbox takes the value"; fi
+
+# ---- a channel's other .wad files go into the NAND (chimera#820) ------------
+# A WiiWare game's downloadable content is a .wad of its own, which the game
+# looks for in the NAND. With a .wad booted, the project's other .wad files
+# are installed first, the way Dolphin's Install WAD does it. Two titles are
+# made here (run-native --make-wad, encrypted as a title is, signed with
+# zeros): a channel whose one content is the Wii program above, and its
+# content, a title of type 00010005 with two contents. The machine's own ES
+# must find the content's ticket and both contents after the boot, in both
+# flavors; the channel alone must install nothing; a file in the Game slot
+# that is no .wad is not used, as before; and a .wad cut short is a load
+# error. Dolphin reads the bytes past a file's end as zeros, and its own
+# install took the first 1000 bytes of the content as title 0 with nothing
+# in it, so the driver refuses a .wad that does not hold all it declares.
+head -c 3000 /dev/zero | tr '\0' 'D' > "$work/dlc-a.bin"
+printf 'chimera#820 content two\n' > "$work/dlc-b.bin"
+"$here/obj-native/run-native" --make-wad "$work/chan.wad" 0001000143484d54 "$work/wii.dol" > "$work/makewad.txt" 2>&1
+"$here/obj-native/run-native" --make-wad "$work/dlc.wad" 0001000543484d54 "$work/dlc-a.bin" "$work/dlc-b.bin" >> "$work/makewad.txt" 2>&1
+head -c 1000 "$work/dlc.wad" > "$work/broken.wad"
+seen='title 0001000543484d54 (dlc.wad): ES finds its ticket and 2 of 2 content(s) after the boot'
+wadn="$(nat0 wadn --machine wii --disc "$work/dlc.wad" --disc "$work/wii.dol" "$work/chan.wad")"
+wadg="$(wbx0 --settings '{"machine":"wii"}' --disc "$work/dlc.wad" --disc "$work/wii.dol" "$work/chan.wad")"
+wad1="$(nat0 wad1 --machine wii "$work/chan.wad")"
+wadb="$(wbx0 --settings '{"machine":"wii"}' --disc "$work/broken.wad" "$work/chan.wad" | grep -o 'error\.wad_[a-z_]*' | head -1)"
+if [ "$(grep -c '^made ' "$work/makewad.txt")" != 2 ]; then FAIL "wads leg - the gate's .wad files were not made: $(tail -1 "$work/makewad.txt")"
+elif ! printf '%s\n' "$wadn" | grep -q "^booted paused" || ! printf '%s\n' "$wadn" | grep -qF "$seen"; then FAIL "wads leg - natively the content is not in the NAND after the boot: $(printf '%s\n' "$wadn" | grep -m1 'error\.\|init failed\|driver\] title' | cut -c1-100)"
+elif ! printf '%s\n' "$wadg" | grep -qF "$seen"; then FAIL "wads leg - in the sandbox the content is not in the NAND after the boot: $(printf '%s\n' "$wadg" | grep -m1 'error\.\|driver\] title' | cut -c1-100)"
+elif ! printf '%s\n' "$wadn" | grep -q "wii.dol is no .wad"; then FAIL "wads leg - a file that is no .wad was not set aside"
+elif ! printf '%s\n' "$wad1" | grep -q "^booted paused" || printf '%s\n' "$wad1" | grep -q "installed .* into the NAND"; then FAIL "wads leg - the channel alone did not boot, or installed something more"
+elif [ "$wadb" != "error.wad_not_read" ]; then FAIL "wads leg - a .wad cut short was not refused as unreadable (${wadb:-it booted})"
+else PASS "wads leg - a content .wad beside the booted channel is in the NAND, its ticket and both contents found by ES after the boot, native and sandbox; the channel alone installs nothing; a file that is no .wad is not used; a .wad cut short is a load error"; fi
+
 # ---- the GPU bridge: a real driver, the same bytes both flavors ------------
 # The GPU is outside the sandbox and different on every machine, so this leg
 # proves equality ON THIS DRIVER only - and SKIPs, not fails, where no GL
@@ -367,6 +438,9 @@ PYZIP
 	wiictl wnc wii-remote-nunchuk 18
 	wiictl wc0 classic-controller -
 	wiictl wca classic-controller 0
+	# held sideways (chimera#820), and its Up pressed
+	wiictl ws0 wii-remote-sideways -
+	wiictl wsu wii-remote-sideways 6
 	# the pointer (axes 6 and 7), Shake (button 17) and the tilt (axis 8)
 	nat wrp --frames 600 --report 600 --machine wii --port 1=wii-remote --axis 6:20000 --axis 7:-15000 "$wiidisc" > "$work/wrp.txt"
 	wbx --frames 600 --report 600 --settings '{"machine":"wii","port1":"wii-remote"}' --axis 6:20000 --axis 7:-15000 "$wiidisc" > "$work/wrpg.txt"
@@ -377,7 +451,7 @@ PYZIP
 		cmp -s "$work/wr0.txt" "$work/$t.txt" && why="$why $t: the Wii Remote's pointer, Shake or tilt changed nothing;"
 	done
 	cmp -s "$work/wrp.txt" "$work/wrpg.txt" || why="$why wrp: native and sandbox differ;"
-	for t in wr0 wra wn0 wnc wc0 wca; do
+	for t in wr0 wra wn0 wnc wc0 wca ws0 wsu; do
 		[ -s "$work/$t.txt" ] || why="$why $t: no frames;"
 		cmp -s "$work/$t.txt" "$work/${t}g.txt" || why="$why $t: native and sandbox differ;"
 	done
@@ -388,11 +462,12 @@ PYZIP
 	cmp -s "$work/wn0.txt" "$work/wnc.txt" && why="$why the Nunchuk's C changed nothing;"
 	cmp -s "$work/wr0.txt" "$work/wc0.txt" && why="$why the Classic Controller changed nothing;"
 	cmp -s "$work/wc0.txt" "$work/wca.txt" && why="$why the Classic Controller's a changed nothing;"
+	cmp -s "$work/ws0.txt" "$work/wsu.txt" && why="$why Up on a sideways Wii Remote changed nothing;"
 	cmp -s "$work/wrag.txt" "$work/wrar.txt" || why="$why a state around every frame changed a Wii Remote run;"
 	gcref="$("$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$sys" --frames 1 --settings '{"port1":"wii-remote"}' "$swiss" 2>&1 | grep -o 'error.wii_controller')"
 	[ -n "$gcref" ] || why="$why a GameCube game took a Wii Remote;"
 	if [ -z "$why" ]; then
-		PASS "wii controllers leg - a Wii Remote, one with a Nunchuk and one with a Classic Controller are each another machine, and A, C and a, the pointer, Shake and the tilt reach the game, native == sandbox; a state around every frame changes nothing; port 1 at its default is a Wii Remote; a GameCube game refuses a Wii Remote"
+		PASS "wii controllers leg - a Wii Remote, one with a Nunchuk and one with a Classic Controller are each another machine, and A, C and a, the pointer, Shake and the tilt reach the game, native == sandbox; a state around every frame changes nothing; port 1 at its default is a Wii Remote; Up on a sideways Wii Remote reaches the game; a GameCube game refuses a Wii Remote"
 	else
 		FAIL "wii controllers leg -$why"
 	fi
@@ -512,6 +587,18 @@ if [ -n "$wad" ] && [ -f "$wad" ]; then
 	elif ! cmp -s "$work/wd1.txt" "$work/wdg.txt"; then FAIL "wad leg - native vs sandbox"
 	elif [ "$(awk '{print $4}' "$work/wd1.txt" | sort -u | wc -l)" -lt 2 ]; then FAIL "wad leg - the machine did not move"
 	else PASS "wad leg - installed into NAND and launched, native == sandbox at 600 frames"; fi
+	# with the content .wad made above beside it (chimera#820): ES finds it
+	# after the boot, and the run is the same natively, in the sandbox and
+	# with a state saved and loaded around every frame
+	nat wdd --frames 300 --report 30 --machine wii --disc "$work/dlc.wad" "$wad" > "$work/wdd.txt"
+	"$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$sys" --frames 300 --report 30 --settings '{"machine":"wii"}' --disc "$work/dlc.wad" "$wad" > "$work/wddg.all" 2>&1
+	grep '^frame' "$work/wddg.all" > "$work/wddg.txt"
+	wbx --frames 300 --report 30 --rerecord --settings '{"machine":"wii"}' --disc "$work/dlc.wad" "$wad" > "$work/wddr.txt"
+	if [ ! -s "$work/wdd.txt" ]; then FAIL "wad+content leg - the channel did not run with a content .wad beside it"
+	elif ! grep -qF "$seen" "$work/wddg.all"; then FAIL "wad+content leg - ES does not find the content after the boot"
+	elif ! cmp -s "$work/wdd.txt" "$work/wddg.txt"; then FAIL "wad+content leg - native vs sandbox"
+	elif ! cmp -s "$work/wddg.txt" "$work/wddr.txt"; then FAIL "wad+content leg - a state around every frame changed the run"
+	else PASS "wad+content leg - the channel runs with a content .wad installed beside it, which ES finds after the boot; native == sandbox == a state around every frame, 300 frames"; fi
 else
 	SKIP "wad leg (DOLPHIN_WAD not set) - would prove a WiiWare/VC title installs into the RAM NAND and runs"
 fi

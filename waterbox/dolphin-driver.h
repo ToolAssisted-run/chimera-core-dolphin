@@ -54,11 +54,16 @@ void chimera_dolphin_set_sega_boot(const char* path);
 void chimera_dolphin_set_cpu_core(const char* name);
 void chimera_dolphin_set_port(int port, int present);
 // What a port holds (chimera#285): "none", "gc-controller", "wii-remote",
-// "wii-remote-nunchuk" or "classic-controller"; 0 for another name. Before
-// chimera_dolphin_init.
+// "wii-remote-sideways" (chimera#820), "wii-remote-nunchuk" or
+// "classic-controller"; 0 for another name. Before chimera_dolphin_init.
 int chimera_dolphin_set_port_device(int port, const char* name);
-// 0 none, 1 GameCube controller, 2 Wii Remote, 3 with a Nunchuk, 4 Classic
+// 0 none, 1 GameCube controller, 2 Wii Remote (upright or sideways), 3 with a
+// Nunchuk, 4 Classic
 int chimera_dolphin_port_device(int port);
+// The core buttons a port's Wii Remote reports now (Dolphin's bits: d-pad
+// Left 0x1, Right 0x2, Down 0x4, Up 0x8), or -1 when the port has none. For
+// the gate.
+int chimera_dolphin_wii_remote_buttons(int port);
 // A Wii port's wire (waterbox.config's Wii machine): the GameCube controller's
 // twelve buttons, then 1, 2, Plus, Minus, Home, Shake, C, ZL, ZR; its six axes,
 // then Pointer X and Y (-32768..32767 across the screen, down positive) and

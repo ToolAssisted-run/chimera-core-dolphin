@@ -10,6 +10,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
+
+#include "Common/Align.h"
+#include "Common/CommonTypes.h"
+#include "Common/Crypto/AES.h"
+#include "Common/Crypto/SHA1.h"
+#include "Common/Swap.h"
+#include "Core/IOS/Device.h"
+#include "Core/IOS/ES/Formats.h"
+#include "Core/IOS/IOSC.h"
+#include "Core/IOS/Uids.h"
 
 #include "dolphin-driver.h"
 
@@ -76,6 +87,124 @@ static uint64_t fnv(const uint8_t* p, int64_t n)
 }
 
 
+/* --make-wad <out.wad> <title id, 16 hex digits> <file>...: a .wad for the
+ * gate, made here so that no title is committed (chimera#820). Each file is
+ * one content, the first the one a channel boots, encrypted the way a title's
+ * contents are: with a title key of the gate's own, which the ticket holds
+ * encrypted with the Wii's common key - which Dolphin's IOSC has, and this
+ * borrows. Signed with zeros, as homebrew and Dolphin's own Install WAD
+ * accept. A test tool: the core never makes a .wad. */
+static int MakeWad(const char* out, const char* title_hex, char** files, int nfiles)
+{
+  const u64 title = strtoull(title_hex, nullptr, 16);
+  std::vector<std::vector<u8>> plain;
+  for (int i = 0; i < nfiles; i++)
+  {
+    FILE* f = fopen(files[i], "rb");
+    if (!f)
+    {
+      fprintf(stderr, "--make-wad: cannot read %s\n", files[i]);
+      return 2;
+    }
+    std::vector<u8> bytes;
+    u8 buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+      bytes.insert(bytes.end(), buf, buf + n);
+    fclose(f);
+    plain.push_back(std::move(bytes));
+  }
+  const auto rsa2048 =
+      IOS::SignatureType(Common::swap32(u32(IOS::SignatureType::RSA2048)));
+
+  IOS::ES::Ticket ticket{};
+  ticket.signature.type = rsa2048;
+  snprintf(ticket.signature.issuer, sizeof ticket.signature.issuer, "Root-CA00000001-XS00000003");
+  u8 title_key[16];
+  for (int i = 0; i < 16; i++)
+    title_key[i] = u8(0x5a ^ (i * 17) ^ (title >> (8 * (i % 8))));
+  u8 iv[16] = {};
+  const u64 title_be = Common::swap64(title);
+  memcpy(iv, &title_be, 8);
+  IOS::HLE::IOSC iosc;
+  if (iosc.Encrypt(IOS::HLE::IOSC::HANDLE_COMMON_KEY, iv, title_key, 16, ticket.title_key,
+                   IOS::PID_ES) != IOS::HLE::IPC_SUCCESS)
+  {
+    fprintf(stderr, "--make-wad: the common key would not encrypt\n");
+    return 2;
+  }
+  ticket.ticket_id = Common::swap64(0x0001000000000000ull | (title & 0xffffffff));
+  ticket.title_id = title_be;
+  ticket.access_mask = 0xffff;
+  memset(ticket.content_access_permissions, 0xff, sizeof ticket.content_access_permissions);
+
+  std::vector<u8> tmd(sizeof(IOS::ES::TMDHeader) + plain.size() * sizeof(IOS::ES::Content));
+  IOS::ES::TMDHeader header{};
+  header.signature.type = rsa2048;
+  snprintf(header.signature.issuer, sizeof header.signature.issuer, "Root-CA00000001-CP00000004");
+  header.ios_id = Common::swap64(0x000000010000003aull);  // IOS58
+  header.title_id = title_be;
+  header.title_flags = Common::swap32(IOS::ES::TITLE_TYPE_DEFAULT);
+  header.group_id = Common::swap16(0x3031);
+  header.num_contents = Common::swap16(u16(plain.size()));
+  memcpy(tmd.data(), &header, sizeof header);
+
+  std::vector<u8> data;
+  for (size_t i = 0; i < plain.size(); i++)
+  {
+    IOS::ES::Content content{};
+    content.id = Common::swap32(u32(i));
+    content.index = Common::swap16(u16(i));
+    content.type = Common::swap16(1);
+    content.size = Common::swap64(plain[i].size());
+    content.sha1 = Common::SHA1::CalculateDigest(plain[i]);
+    memcpy(tmd.data() + sizeof header + i * sizeof content, &content, sizeof content);
+    // a content is padded to 64 bytes in a .wad, and encrypted with its index as the IV
+    std::vector<u8> padded(plain[i]);
+    padded.resize(Common::AlignUp(padded.size(), 0x40));
+    u8 content_iv[16] = {};
+    content_iv[0] = u8(i >> 8);
+    content_iv[1] = u8(i);
+    std::vector<u8> encrypted(padded.size());
+    Common::AES::CreateContextEncrypt(title_key)->Crypt(content_iv, padded.data(), encrypted.data(),
+                                                         padded.size());
+    data.insert(data.end(), encrypted.begin(), encrypted.end());
+  }
+
+  // the header, then each part on a 64-byte boundary (wiibrew's WAD files)
+  auto be32 = [](std::vector<u8>& v, u32 x) {
+    for (int b = 3; b >= 0; b--)
+      v.push_back(u8(x >> (8 * b)));
+  };
+  std::vector<u8> wad;
+  be32(wad, 0x20);
+  be32(wad, 0x49730000);  // "Is", version 0
+  be32(wad, 0);           // no certificate chain
+  be32(wad, 0);
+  be32(wad, sizeof ticket);
+  be32(wad, u32(tmd.size()));
+  be32(wad, u32(data.size()));
+  be32(wad, 0);
+  auto part = [&](const u8* p, size_t n) {
+    wad.resize(Common::AlignUp(wad.size(), 0x40));
+    wad.insert(wad.end(), p, p + n);
+  };
+  part(reinterpret_cast<const u8*>(&ticket), sizeof ticket);
+  part(tmd.data(), tmd.size());
+  part(data.data(), data.size());
+  wad.resize(Common::AlignUp(wad.size(), 0x40));
+  FILE* f = fopen(out, "wb");
+  if (!f || fwrite(wad.data(), 1, wad.size(), f) != wad.size())
+  {
+    fprintf(stderr, "--make-wad: cannot write %s\n", out);
+    return 2;
+  }
+  fclose(f);
+  printf("made %s: title %016llx, %zu content(s)\n", out, static_cast<unsigned long long>(title),
+         plain.size());
+  return 0;
+}
+
 /* A save's name may be a path ("nand/title/..." for a Wii's NAND saves), so
  * its folders are made first, the way the engine's export makes them. */
 static void MakeParents(char *path)
@@ -101,6 +230,11 @@ int main(int argc, char** argv)
   int naxes = 0;
   bool wii = false;
   bool port1_given = false;
+  // --print-wii-buttons: after the boot, the buttons Wii Remote 1 reports
+  // with each of the wire's d-pad directions held alone (no frame need run)
+  bool print_wii_buttons = false;
+  if (argc >= 4 && !strcmp(argv[1], "--make-wad"))
+    return MakeWad(argv[2], argv[3], argv + 4, argc - 4);
   for (int i = 1; i < argc; i++)
   {
     if (!strcmp(argv[i], "--frames") && i + 1 < argc)
@@ -165,6 +299,8 @@ int main(int argc, char** argv)
       chimera_dolphin_set_sega_boot(argv[++i]);  // the Triforce's firmware
     else if (!strcmp(argv[i], "--print-options"))
       print_options = true;
+    else if (!strcmp(argv[i], "--print-wii-buttons"))
+      print_wii_buttons = true;
     else if (!strcmp(argv[i], "--set") && i + 1 < argc)
     {
       // --set name=value: an emulation option, as a project spells it
@@ -251,6 +387,16 @@ int main(int argc, char** argv)
     return 1;
   }
   printf("booted paused; ram %" PRId64 " bytes\n", chimera_dolphin_ram_size());
+  if (print_wii_buttons)
+  {
+    static const char* const kDirection[4] = {"up", "down", "left", "right"};
+    for (int d = 0; d < 4; d++)
+    {
+      chimera_dolphin_set_wii_button(0, 6 + d, 1);  // the wire's Up, Down, Left, Right
+      printf("wiiremote %s %04x\n", kDirection[d], chimera_dolphin_wii_remote_buttons(0));
+      chimera_dolphin_set_wii_button(0, 6 + d, 0);
+    }
+  }
   fflush(stdout);
 
   long lag = 0;
