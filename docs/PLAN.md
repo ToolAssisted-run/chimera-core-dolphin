@@ -318,6 +318,9 @@ What that decided:
   dolphin's (off, Fast, off), so an existing project is the same machine.
   Hard-coding Safe, as the issue suggested, would have changed every existing
   opengl-hw project with no measured fix.
+  (Changed on 2026-12-14, chimera#820: Chimera hands the core every declared
+  option, so these defaults were pinned over Dolphin's own settings for a
+  game. See "Dolphin's own settings for a game reach the machine" below.)
 
 Gate: `options:config` (native: every name reaches its knob in dolphin's own
 config after boot, and unset they read as dolphin's defaults),
@@ -1309,3 +1312,144 @@ smaller than the noise; it was not measured on a quiet computer or in
 the sandbox. Turning the table off in the core
 (`MAIN_LARGE_ENTRY_POINTS_MAP` in its config layer) would only end the
 log line; that is left for the owner to decide.
+
+
+## Dolphin's own settings for a game reach the machine (chimera#820, 2026-12-14)
+
+After the two fixes above, the reporter of issue 820 wrote that Mega Man 9
+worked, but that the box showing the player's name did not update at once.
+
+**What was wrong.** Dolphin keeps a list of settings for the games that need
+them: `Data/Sys/GameSettings`, 1880 files at this pin, which the package
+carries. For Mega Man 9 (`WR9.ini`) it sets
+`SafeTextureCacheColorSamples = 512`: the texture cache looks at 512 samples
+of a texture to see whether the game changed it, where Dolphin's default is
+128, which misses small changes such as one more letter of a name. The
+driver puts a project's nine emulation options (chimera#149) in a config
+layer above that list, so that nothing undoes them. It took an option it was
+not handed as "nothing chosen", and the section on those options above says
+that their declared defaults are Dolphin's own, so that nothing changes for
+a project that chose nothing. But Chimera hands the core every declared
+option, the ones nobody chose too (the settings file holds the package's
+defaults with the project's choices over them, and a new project records
+every setting it shows). So the declared default `fast` (128 samples) was
+pinned for every game, and overrode the list. The same happened to
+`mmu: false`, which the list turns on for 32 games.
+
+Measured on the build before this change (main at ea99b60), natively, with
+two channels made by `run-native --make-wad` that hold the gate's Wii program
+of three instructions and nothing of any game:
+
+| Channel | With the package's defaults handed over | With nothing handed over (Dolphin alone) |
+| --- | --- | --- |
+| id WR9E, Mega Man 9's | texture cache 128 samples | 512 samples |
+| id HCLE, on the list for the MMU | MMU off | MMU on |
+
+The list has an entry for the texture cache in 355 files. Eight of them are
+for a whole system each (`C.ini`, `E.ini`, `F.ini`, `J.ini`, `L.ini`,
+`M.ini`, `P.ini`, `Q.ini`): every Virtual Console game of the Commodore 64,
+the arcade and Neo Geo, the NES, the SNES, the Master System, the Mega
+Drive, the TurboGrafx 16 and the TurboGrafx CD.
+
+**What changed.** What a person did not choose pins nothing now:
+
+- Texture Cache Accuracy has a new first choice, `default`, and it is the
+  declared default. It pins nothing, so the game runs with Dolphin's own
+  value: 128 samples, or the list's value for a game on it. `safe`, `medium`
+  and `fast` pin their values as before. This is the contributor's choice,
+  not the owner's.
+- `default` of Anisotropic Filtering and of Texture Filtering pins nothing
+  either. Before, each pinned Dolphin's value named "default", which is what
+  the list's 71 entries for these two say at this pin, so no game runs
+  differently today.
+- Enable MMU left off pins nothing, so Dolphin's list turns the MMU on for
+  the games it names. On pins it on (user-decided, 2026-12-14: asked
+  whether off should mean that Dolphin decides, the owner said yes).
+- The other five options (Internal Resolution, MSAA, SSAA, the widescreen
+  hack, GPU texture decoding) still pin their declared defaults. The list
+  has no entry for them that says anything else at this pin: 7 entries for
+  MSAA, all of which mean no multisampling, and none for the other four.
+- The driver says once, after the boot, what the machine got:
+  `[driver] game WR9E01 runs with mmu=0 texture_cache=512`.
+- The help texts of the two settings say this in the 26 languages. The
+  German text of Enable MMU also said "a switched-on device is slower" for
+  "On is slower", which is put right.
+
+**What it means for a project made before.** A project on a graphics card
+renderer recorded `texture_cache: fast`, and `fast` still pins 128 samples,
+so it is the same machine as before, and its movie plays back as it did.
+To get Dolphin's own value for the game, make a new project, or choose
+`default` in the old one, which is a change of machine like any other
+change of a setting. A project on the software renderer records no texture
+cache, and that renderer has no texture cache to check. Every project
+recorded `mmu: false`. For the 32 games Dolphin's list turns the MMU on for,
+such a project now runs with the MMU, which is the machine Dolphin itself
+runs them on, and its movie may not play back as before; for every other
+game nothing changes. That is what the owner decided.
+
+**The tests.** Two were added to the core gate.
+
+- `game list check` (`waterbox/tests/check-game-list.py`) reads the
+  package's declared defaults and the list, and fails when a default would
+  override an entry of the list with another value. It follows the package
+  and the pin, so a new default, or a new entry in a later Dolphin, is
+  caught. With the package before this change it fails in 355 places.
+- `game list` makes the two channels above and boots them with the nine
+  options at the defaults the package declares
+  (`waterbox/tests/declared-options.py` reads them from `waterbox.config`).
+  The channel with Mega Man 9's id must run with 512 samples and the one on
+  the MMU list with the MMU, natively and in the sandbox. A texture cache
+  the project chose (`fast`) must still win, which is what keeps a project
+  made before the same machine. Swiss, which the list does not name, must
+  have Dolphin's defaults.
+
+**Measured** (2026-12-14, in a container on a Linux computer; the
+`opengl-hw` renderer ran on Mesa's llvmpipe, a software OpenGL, so nothing
+below is said of a real graphics card).
+
+- What the machine runs with, read from the machine after the boot (the
+  `game list` test, natively and in the sandbox): the channel with Mega Man
+  9's id `mmu=0 texture_cache=512`; the channel on the MMU list
+  `mmu=1 texture_cache=128`; with `texture_cache: fast` chosen, Mega Man 9's
+  id `texture_cache=128`; Swiss `mmu=0 texture_cache=128`.
+- Through Chimera (`chimera-run --new-project` with only the machine and the
+  renderer chosen, then `--project`). With this package the project records
+  `texture_cache: default`, and the channel with Mega Man 9's id runs with
+  512 samples, on `opengl-hw` and on `software`; the channel on the MMU list
+  runs with the MMU. A project made with the published package (the nightly
+  of 2026-12-13, f7912a93, which records `texture_cache: fast` and
+  `mmu: false`) and opened with this package runs Mega Man 9's id with 128
+  samples, as it did, and the channel on the MMU list with the MMU.
+- A project made before is the same machine. The sandbox core before this
+  change (ea99b60) and after it were run with the settings such a project
+  recorded, and the digests of every frame's RAM, picture, sound and lag
+  compared: Swiss (software, 600 frames; `opengl-hw`, 300), Pro Rally 2002
+  (`opengl-hw`, 600), Mortal Kombat: Armageddon (software and `opengl-hw`,
+  600 each) and Cruise Party, a WiiWare channel (`opengl-hw`, 600). All six
+  are the same, frame for frame. With `texture_cache: default` in place of
+  `fast` they are the same too: none of them is on the list.
+- Each new test was broken on purpose once, natively. With `default` made
+  to pin 128 samples, as `fast` did, the `game list` test fails
+  (`WR9E01 mmu=0 texture_cache=128`). With MMU left off pinned off, as
+  before, it fails (`HCLE01 mmu=0 texture_cache=128`). With the declared
+  default of `texture_cache` put back to `fast`, the `game list check`
+  fails in 355 places. With the driver put back, the program built is the
+  tested one byte for byte, and both tests pass.
+- The core's whole test script (`waterbox/run-gate.sh`, with a GameCube
+  disc, a Wii disc, a WiiWare channel and two Triforce images given): 49
+  passed, 0 failed, 1 skipped (the Mario Kart Arcade GP tests, whose files
+  were not given). The tests through Chimera
+  (`waterbox/tests/run-frontend.sh`): 8 passed, 0 failed, 0 skipped.
+
+**Not proved.** Mega Man 9 itself was not run: it is not among the test
+content, so the name box was not seen. No game on hand is on the list for
+the texture cache or for the MMU, so what was measured is the value the
+machine runs with, not a game's picture. Nothing was tried on a real
+graphics card, on Windows or on macOS.
+
+**Found and left for the owner.** The driver turns on Dolphin's high-level
+DSP emulation (`MAIN_DSP_HLE`) for every game, in the same layer, and
+Dolphin's list turns it off in 79 files (`DSPHLE = False`: those games want
+the sound processor emulated at low level). Following the list there would
+change those games' machines and make them slower, so it is not changed
+here.

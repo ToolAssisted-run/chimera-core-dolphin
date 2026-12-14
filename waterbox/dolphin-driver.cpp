@@ -214,9 +214,17 @@ extern "C" {
 static void SetUpWiiControllers();
 }
 // The emulation options a project may pin (chimera#149), as the project gave
-// them; kUnset = not given, dolphin's own default stands. Every declared
-// default IS dolphin's default, so a project made before these existed is the
-// same machine it always was.
+// them; kUnset = nothing pinned, dolphin's own value stands. Dolphin's own
+// value is not one number: dolphin keeps a list of settings per game
+// (Data/Sys/GameSettings, in the package), and a game on it runs with the
+// list's value. Chimera hands over every declared option, the ones left at
+// their defaults too, so "not given" cannot be told from "left alone" - and a
+// default that was pinned overrode the list: Mega Man 9 asks for a more
+// careful texture cache there, got the package's 'fast' instead, and drew
+// its name box late (chimera#820). So what a person did not choose pins
+// nothing: the choice 'default' of an option that has one, and MMU left off
+// (the owner, 2026-12-14). Every other declared default is dolphin's own
+// default for a game its list does not name.
 static constexpr int kUnset = -1000;
 struct Options
 {
@@ -479,8 +487,10 @@ public:
       // (Vulkan) commands are submitted where they are recorded, not on a thread of their own
       layer->Set(Config::GFX_BACKEND_MULTITHREADING, false);
     }
-    if (s_opt.mmu != kUnset)
-      layer->Set(Config::MAIN_MMU, s_opt.mmu != 0);
+    // MMU on is a choice; MMU off is not: dolphin's list turns it on for the
+    // games that need it (32 of them at this pin), and off must not undo that
+    if (s_opt.mmu == 1)
+      layer->Set(Config::MAIN_MMU, true);
     if (s_opt.widescreen_hack != kUnset)
       layer->Set(Config::GFX_WIDESCREEN_HACK, s_opt.widescreen_hack != 0);
     if (s_opt.internal_resolution != kUnset)
@@ -1030,6 +1040,14 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
     return RefuseRunningMachine();
   fprintf(stderr, "[driver] video backend: %s\n",
           g_video_backend ? g_video_backend->GetConfigName().c_str() : "(none)");
+  // what the machine got for the two options dolphin's per-game list sets
+  // most: a project that pinned neither runs the game as dolphin would. Read
+  // from the machine that was started and from the video settings in use,
+  // not from the config they were taken from.
+  const std::string& game_id = SConfig::GetInstance().GetGameID();
+  fprintf(stderr, "[driver] game %s runs with mmu=%d texture_cache=%d\n",
+          game_id.empty() ? "(none)" : game_id.c_str(), int(Sys().IsMMUMode()),
+          g_ActiveConfig.iSafeTextureCache_ColorSamples);
   // NullSound zeroes the mixer's output rate so nothing consumes samples;
   // the harness IS the consumer, at dolphin's canonical output rate.
   if (Sys().GetSoundStream())
@@ -1466,12 +1484,16 @@ int chimera_dolphin_set_option(const char* name, const char* value)
                   strcmp(value, "4x") == 0 ? 4 : strcmp(value, "8x") == 0 ? 8 : 0;
     return v ? (s_opt.msaa = v, 1) : 0;
   }
+  // 'default' pins nothing: dolphin's own value for the game stands, which is
+  // its per-game setting when the game has one (chimera#820)
+  const bool own = strcmp(value, "default") == 0;
   if (strcmp(name, "anisotropy") == 0)
-    return pick(s_opt.anisotropy, {"default", "1x", "2x", "4x", "8x", "16x"}, -1);
+    return own ? (s_opt.anisotropy = kUnset, 1) : pick(s_opt.anisotropy, {"1x", "2x", "4x", "8x", "16x"}, 0);
   if (strcmp(name, "texture_filtering") == 0)
-    return pick(s_opt.texture_filtering, {"default", "nearest", "linear"}, 0);
+    return own ? (s_opt.texture_filtering = kUnset, 1) : pick(s_opt.texture_filtering, {"nearest", "linear"}, 1);
   if (strcmp(name, "texture_cache") == 0)
   {
+    if (own) return s_opt.texture_cache = kUnset, 1;
     // dolphin's Accuracy slider: Safe, Medium, Fast = 0, 512, 128 samples
     if (strcmp(value, "safe") == 0) return s_opt.texture_cache = 0, 1;
     if (strcmp(value, "medium") == 0) return s_opt.texture_cache = 512, 1;

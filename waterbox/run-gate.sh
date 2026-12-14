@@ -279,6 +279,48 @@ for key in mmu widescreen_hack internal_resolution msaa ssaa anisotropy texture_
 done
 if [ -n "$missed" ]; then FAIL "options:names leg - the sandbox never read:$missed"
 else PASS "options:names leg - the sandbox reads every declared option (a bogus value is a load error naming it)"; fi
+# ---- Dolphin's own settings for a game (chimera#820) -------------------------
+# Dolphin keeps a list of settings for the games that need them
+# (Data/Sys/GameSettings, which the package carries): Mega Man 9 gets a
+# texture cache that looks at 512 samples of a texture instead of 128, and 32
+# games get the MMU. Chimera hands the core every declared option, the ones
+# nobody chose too, so a declared default that pinned its value overrode the
+# list for every game: Mega Man 9 ran with 128 samples and drew its name box
+# late. Now the choice 'default' and MMU left off pin nothing. Two proofs.
+# The list holds nothing that a declared default overrides (read from the
+# package and from the list, so a new default or a new pin of Dolphin is
+# caught). And on a running machine: two channels are made here with ids from
+# the list and the Wii program above inside, WR9E (Mega Man 9's id) and HCLE
+# (a channel the list turns the MMU on for). Booted with the nine options at
+# the defaults the package declares, each must have the list's value, in both
+# flavors; a texture cache the project did choose must still win, because
+# 'fast' is what every project made before this recorded and those must stay
+# the machine they were; and swiss, which the list does not name, must have
+# Dolphin's defaults.
+if out="$(python3 "$here/tests/check-game-list.py" "$here/waterbox.config" "$sys/GameSettings" 2>&1)"; then PASS "$out"; else FAIL "$out"; fi
+"$here/obj-native/run-native" --make-wad "$work/list-tc.wad" 0001000157523945 "$work/wii.dol" > "$work/makelist.txt" 2>&1
+"$here/obj-native/run-native" --make-wad "$work/list-mmu.wad" 0001000148434c45 "$work/wii.dol" >> "$work/makelist.txt" 2>&1
+decl() { python3 "$here/tests/declared-options.py" "$here/waterbox.config" "$@"; }
+runs_with() { sed -n 's/^\[driver\] game \([^ ]*\) runs with \(.*\)$/\1 \2/p' | head -1; }
+# shellcheck disable=SC2046
+gl_tc_n="$(nat0 gltn --machine wii $(decl sets) "$work/list-tc.wad" | runs_with)"
+gl_tc_g="$(wbx0 --settings "$(decl json)" "$work/list-tc.wad" | runs_with)"
+# shellcheck disable=SC2046
+gl_mmu_n="$(nat0 glmn --machine wii $(decl sets) "$work/list-mmu.wad" | runs_with)"
+gl_mmu_g="$(wbx0 --settings "$(decl json)" "$work/list-mmu.wad" | runs_with)"
+# shellcheck disable=SC2046
+gl_fast_n="$(nat0 glfn --machine wii $(decl sets texture_cache=fast) "$work/list-tc.wad" | runs_with)"
+gl_fast_g="$(wbx0 --settings "$(decl json texture_cache=fast)" "$work/list-tc.wad" | runs_with)"
+# shellcheck disable=SC2046
+gl_none="$(nat0 glsn $(decl sets) "$swiss" | runs_with | cut -d' ' -f2-)"
+if [ "$(grep -c '^made ' "$work/makelist.txt")" != 2 ]; then FAIL "game list leg - the gate's .wad files were not made: $(tail -1 "$work/makelist.txt")"
+elif [ "$gl_tc_n" != "WR9E01 mmu=0 texture_cache=512" ]; then FAIL "game list leg - natively, a game the list gives a texture cache of 512 samples runs with [$gl_tc_n]"
+elif [ "$gl_tc_g" != "$gl_tc_n" ]; then FAIL "game list leg - in the sandbox, a game the list gives a texture cache of 512 samples runs with [$gl_tc_g]"
+elif [ "$gl_mmu_n" != "HCLE01 mmu=1 texture_cache=128" ]; then FAIL "game list leg - natively, a game the list turns the MMU on for runs with [$gl_mmu_n]"
+elif [ "$gl_mmu_g" != "$gl_mmu_n" ]; then FAIL "game list leg - in the sandbox, a game the list turns the MMU on for runs with [$gl_mmu_g]"
+elif [ "$gl_fast_n" != "WR9E01 mmu=0 texture_cache=128" ] || [ "$gl_fast_g" != "$gl_fast_n" ]; then FAIL "game list leg - a texture cache the project chose (fast) did not win over the list: native [$gl_fast_n], sandbox [$gl_fast_g]"
+elif [ "$gl_none" != "mmu=0 texture_cache=128" ]; then FAIL "game list leg - a program the list does not name runs with [$gl_none], not Dolphin's defaults"
+else PASS "game list leg - with the package's defaults, a game on Dolphin's list has the list's texture cache (512 samples) and another the MMU, native and sandbox; a texture cache the project chose still wins; a program not on the list has Dolphin's defaults"; fi
 if grep -q 'gpu bridge: no context' "$work/gpu-n.err"; then
 	SKIP "options:crisp leg (no GL context) - would prove Internal Resolution hands out the crisp picture, native == sandbox"
 else
