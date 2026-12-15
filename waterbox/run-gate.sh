@@ -289,17 +289,22 @@ else PASS "options:names leg - the sandbox reads every declared option (a bogus 
 # late. Now the choice 'default' and MMU left off pin nothing. Two proofs.
 # The list holds nothing that a declared default overrides (read from the
 # package and from the list, so a new default or a new pin of Dolphin is
-# caught). And on a running machine: two channels are made here with ids from
-# the list and the Wii program above inside, WR9E (Mega Man 9's id) and HCLE
-# (a channel the list turns the MMU on for). Booted with the nine options at
-# the defaults the package declares, each must have the list's value, in both
-# flavors; a texture cache the project did choose must still win, because
+# caught). And on a running machine: three channels are made here with ids
+# from the list and the Wii program above inside, WR9E (Mega Man 9's id),
+# HCLE (a channel the list turns the MMU on for) and EA2E (Metal Slug 2 of the
+# Virtual Console, which the list gives the low-level sound processor: the
+# driver forced the high-level one for every game until 2026-12-15; and, as
+# every Neo Geo game of the Virtual Console, the safe texture cache, 0
+# samples, from E.ini). Booted
+# with the nine options at the defaults the package declares, each must have
+# the list's value, in both flavors; a texture cache the project did choose must still win, because
 # 'fast' is what every project made before this recorded and those must stay
 # the machine they were; and swiss, which the list does not name, must have
 # Dolphin's defaults.
 if out="$(python3 "$here/tests/check-game-list.py" "$here/waterbox.config" "$sys/GameSettings" 2>&1)"; then PASS "$out"; else FAIL "$out"; fi
 "$here/obj-native/run-native" --make-wad "$work/list-tc.wad" 0001000157523945 "$work/wii.dol" > "$work/makelist.txt" 2>&1
 "$here/obj-native/run-native" --make-wad "$work/list-mmu.wad" 0001000148434c45 "$work/wii.dol" >> "$work/makelist.txt" 2>&1
+"$here/obj-native/run-native" --make-wad "$work/list-dsp.wad" 0001000145413245 "$work/wii.dol" >> "$work/makelist.txt" 2>&1
 decl() { python3 "$here/tests/declared-options.py" "$here/waterbox.config" "$@"; }
 runs_with() { sed -n 's/^\[driver\] game \([^ ]*\) runs with \(.*\)$/\1 \2/p' | head -1; }
 # shellcheck disable=SC2046
@@ -313,14 +318,19 @@ gl_fast_n="$(nat0 glfn --machine wii $(decl sets texture_cache=fast) "$work/list
 gl_fast_g="$(wbx0 --settings "$(decl json texture_cache=fast)" "$work/list-tc.wad" | runs_with)"
 # shellcheck disable=SC2046
 gl_none="$(nat0 glsn $(decl sets) "$swiss" | runs_with | cut -d' ' -f2-)"
-if [ "$(grep -c '^made ' "$work/makelist.txt")" != 2 ]; then FAIL "game list leg - the gate's .wad files were not made: $(tail -1 "$work/makelist.txt")"
-elif [ "$gl_tc_n" != "WR9E01 mmu=0 texture_cache=512" ]; then FAIL "game list leg - natively, a game the list gives a texture cache of 512 samples runs with [$gl_tc_n]"
+# shellcheck disable=SC2046
+gl_dsp_n="$(nat0 gldn --machine wii $(decl sets) "$work/list-dsp.wad" | runs_with)"
+gl_dsp_g="$(wbx0 --settings "$(decl json)" "$work/list-dsp.wad" | runs_with)"
+if [ "$(grep -c '^made ' "$work/makelist.txt")" != 3 ]; then FAIL "game list leg - the gate's .wad files were not made: $(tail -1 "$work/makelist.txt")"
+elif [ "$gl_tc_n" != "WR9E01 mmu=0 texture_cache=512 dsp=hle" ]; then FAIL "game list leg - natively, a game the list gives a texture cache of 512 samples runs with [$gl_tc_n]"
 elif [ "$gl_tc_g" != "$gl_tc_n" ]; then FAIL "game list leg - in the sandbox, a game the list gives a texture cache of 512 samples runs with [$gl_tc_g]"
-elif [ "$gl_mmu_n" != "HCLE01 mmu=1 texture_cache=128" ]; then FAIL "game list leg - natively, a game the list turns the MMU on for runs with [$gl_mmu_n]"
+elif [ "$gl_mmu_n" != "HCLE01 mmu=1 texture_cache=128 dsp=hle" ]; then FAIL "game list leg - natively, a game the list turns the MMU on for runs with [$gl_mmu_n]"
 elif [ "$gl_mmu_g" != "$gl_mmu_n" ]; then FAIL "game list leg - in the sandbox, a game the list turns the MMU on for runs with [$gl_mmu_g]"
-elif [ "$gl_fast_n" != "WR9E01 mmu=0 texture_cache=128" ] || [ "$gl_fast_g" != "$gl_fast_n" ]; then FAIL "game list leg - a texture cache the project chose (fast) did not win over the list: native [$gl_fast_n], sandbox [$gl_fast_g]"
-elif [ "$gl_none" != "mmu=0 texture_cache=128" ]; then FAIL "game list leg - a program the list does not name runs with [$gl_none], not Dolphin's defaults"
-else PASS "game list leg - with the package's defaults, a game on Dolphin's list has the list's texture cache (512 samples) and another the MMU, native and sandbox; a texture cache the project chose still wins; a program not on the list has Dolphin's defaults"; fi
+elif [ "$gl_fast_n" != "WR9E01 mmu=0 texture_cache=128 dsp=hle" ] || [ "$gl_fast_g" != "$gl_fast_n" ]; then FAIL "game list leg - a texture cache the project chose (fast) did not win over the list: native [$gl_fast_n], sandbox [$gl_fast_g]"
+elif [ "$gl_none" != "mmu=0 texture_cache=128 dsp=hle" ]; then FAIL "game list leg - a program the list does not name runs with [$gl_none], not Dolphin's defaults"
+elif [ "$gl_dsp_n" != "EA2E01 mmu=0 texture_cache=0 dsp=lle" ]; then FAIL "game list leg - natively, a game the list gives the low-level sound processor runs with [$gl_dsp_n]"
+elif [ "$gl_dsp_g" != "$gl_dsp_n" ]; then FAIL "game list leg - in the sandbox, a game the list gives the low-level sound processor runs with [$gl_dsp_g]"
+else PASS "game list leg - with the package's defaults, a game on Dolphin's list has the list's texture cache (512 samples), another the MMU, a third the low-level sound processor, native and sandbox; a texture cache the project chose still wins; a program not on the list has Dolphin's defaults"; fi
 if grep -q 'gpu bridge: no context' "$work/gpu-n.err"; then
 	SKIP "options:crisp leg (no GL context) - would prove Internal Resolution hands out the crisp picture, native == sandbox"
 else
@@ -358,9 +368,33 @@ if [ -f "$disc" ]; then
 	elif ! cmp -s "$work/lp.txt" "$work/lpg.txt"; then
 		FAIL "lag leg (picture) - native and sandbox count differently"
 	else PASS "lag leg (picture) - $picture_lag of 600 frames made no new picture, none left the pad unread, the same machine either way, native == sandbox"; fi
+	# the low-level sound processor on a game (2026-12-15): Dolphin's list
+	# gives it to the games that need it (DSPHLE = False, EnableJIT = True),
+	# and the driver no longer forces the high-level one over the list. None
+	# of those games is among the test content, so the disc is given the
+	# same entry in a copy of the package's Sys folder: it must run the sound
+	# processor's own code on the free replacement of its ROM, the same twice,
+	# natively and in the sandbox, and with a state saved and loaded around
+	# every frame.
+	lsys="$work/sys-lle"; rm -rf "$lsys"; cp -r "$sys" "$lsys"
+	gid="$(nat0 dl0 "$disc" | sed -n 's/^\[driver\] game \([^ ]*\) runs with .*$/\1/p' | head -1)"
+	printf '\n[Core]\nDSPHLE = False\n[DSP]\nEnableJIT = True\n' >> "$lsys/GameSettings/$gid.ini"
+	rm -rf "$work/dl1" "$work/dl2"
+	"$here/obj-native/run-native" --sys "$lsys" --user "$work/dl1" --frames 600 --report 1 "$disc" 2> "$work/dl1.err" | grep '^frame' > "$work/dl1.txt"
+	"$here/obj-native/run-native" --sys "$lsys" --user "$work/dl2" --frames 600 --report 1 "$disc" 2> /dev/null | grep '^frame' > "$work/dl2.txt"
+	"$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$lsys" --frames 600 --report 1 "$disc" 2> "$work/dlg.err" | grep '^frame' > "$work/dlg.txt"
+	"$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$lsys" --frames 600 --report 1 --rerecord "$disc" 2> /dev/null | grep '^frame' > "$work/dlr.txt"
+	dl_mode="$(sed -n 's/^\[driver\] game [^ ]* runs with .* dsp=\([a-z]*\)$/\1/p' "$work/dl1.err" | head -1)/$(sed -n 's/^\[driver\] game [^ ]* runs with .* dsp=\([a-z]*\)$/\1/p' "$work/dlg.err" | head -1)"
+	if [ -z "$gid" ]; then FAIL "dsp:lle-game leg - the disc's game id was not read"
+	elif [ "$dl_mode" != "lle/lle" ]; then FAIL "dsp:lle-game leg - with the list's entry the disc ran with dsp=[$dl_mode], native/sandbox"
+	elif [ "$(wc -l < "$work/dl1.txt")" -ne 600 ] || ! cmp -s "$work/dl1.txt" "$work/dl2.txt"; then FAIL "dsp:lle-game leg - two native runs of 600 frames differ or stopped short"
+	elif ! cmp -s "$work/dl1.txt" "$work/dlg.txt"; then FAIL "dsp:lle-game leg - the sandbox differs from the native run"
+	elif ! cmp -s "$work/dl1.txt" "$work/dlr.txt"; then FAIL "dsp:lle-game leg - a state around every frame changes the run"
+	else PASS "dsp:lle-game leg - the disc ($gid) with the list's low-level sound processor: 600 frames, the same twice, native == sandbox, with a state around every frame too$(cmp -s "$work/dl1.txt" "$work/lp.txt" && echo ' (the same lines as with the high-level one)' || echo ' (another run than with the high-level one)')"; fi
 else
 	SKIP "disc leg (no commercial disc in tests/roms-local) - would prove DiscIO+DVD timing equivalence on a real game"
 	SKIP "lag leg (picture) (no commercial disc) - would prove a game's frames without a new picture are counted"
+	SKIP "dsp:lle-game leg (no commercial disc) - would prove a game runs the low-level sound processor the same every time, natively, in the sandbox and with states"
 fi
 
 # ---- tier 2a: a game on several discs (chimera#286) -------------------------

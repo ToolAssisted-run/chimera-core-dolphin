@@ -1452,4 +1452,57 @@ DSP emulation (`MAIN_DSP_HLE`) for every game, in the same layer, and
 Dolphin's list turns it off in 79 files (`DSPHLE = False`: those games want
 the sound processor emulated at low level). Following the list there would
 change those games' machines and make them slower, so it is not changed
-here.
+here. (2026-12-15: done, by Chimera's rule of that day; see the next
+section.)
+
+## The sound processor is left to Dolphin's list too (2026-12-15)
+
+Chimera's rule since 2026-12-15 (the owner accepted it with other
+recommended answers that day; Chimera's `docs/design-principles.md`, "A
+declared default must not override an emulator's own settings for a
+game"): a core over an emulator with settings of its own for some games
+leaves those settings to the emulator unless a project chose otherwise. A
+value the core forces without declaring a setting overrides the list in the
+same way, and is left to the emulator too unless the run cannot be the same
+every time without it; the decision named this case.
+
+The case here was found on 2026-12-14 and left (see "Found and left for the
+owner" above). The driver set `MAIN_DSP_HLE` true and `MAIN_DSP_JIT` false
+for every game, and Dolphin's list turns the high-level emulation of the
+sound processor off in 79 files (`[Core] DSPHLE = False`, with
+`[DSP] EnableJIT = True`): 76 Neo Geo games of the Wii's Virtual Console
+(ids EAx, EBx, ECx, such as EA2 Metal Slug 2) and the Game Boy Interface
+program (three files). Those games run the sound processor's own code at
+low level instead. Nothing new from Chimera is needed for it: the package
+already carries the free replacement of the sound processor's ROM that
+Dolphin ships (`Data/Sys/GC/dsp_rom.bin` and `dsp_coef.bin`).
+
+What changed. The driver no longer sets `MAIN_DSP_HLE` or `MAIN_DSP_JIT`:
+Dolphin's own defaults (high level) stand for every game the list does not
+name, and the list's values for the 79. It still pins `MAIN_DSP_THREAD`
+off, Dolphin's default, which no entry of the list sets: the low-level
+sound processor on its own thread would not be the same every run. The
+start-up line now says which the machine got, read from the running machine
+(`[driver] game EA2E01 runs with mmu=0 texture_cache=0 dsp=lle`: the
+texture cache of 0 samples, the safe one, is the list's too, from `E.ini`,
+which every Neo Geo game of the Virtual Console reads).
+
+A project of one of those 79 games made before this runs another machine
+now (low level in place of high level), and its movie may not play back.
+None of the owner's games is on the list.
+
+Two tests. The `game list` test makes a third channel, under EA2E (Metal
+Slug 2's id), and checks it runs with `dsp=lle` and the safe texture cache,
+natively and in the sandbox, while the other channels and Swiss keep
+`dsp=hle`. The new
+`dsp:lle-game` test gives the GameCube disc of the test content the list's
+entry in a copy of the package's `Sys` folder, and runs 600 frames with the
+low-level sound processor: the same twice, natively, in the sandbox and with
+a state saved and loaded around every frame.
+
+**Measured.** MEASURED
+
+**Not proved.** None of the 79 games was run: none is among the test
+content. The test channel holds a homebrew program, not a Neo Geo game, and
+the disc is a game the list does not name, given the entry by the test.
+Nothing was tried on a real graphics card, on Windows or on macOS.

@@ -35,6 +35,7 @@
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
 #include "Core/HW/DSP.h"
+#include "Core/DSPEmulator.h"
 #include "Core/HW/DVD/DVDInterface.h"
 #include "DiscIO/Volume.h"
 #include "DiscIO/VolumeDisc.h"
@@ -507,8 +508,17 @@ public:
       layer->Set(Config::GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES, s_opt.texture_cache);
     if (s_opt.gpu_texture_decoding != kUnset)
       layer->Set(Config::GFX_ENABLE_GPU_TEXTURE_DECODING, s_opt.gpu_texture_decoding != 0);
-    layer->Set(Config::MAIN_DSP_HLE, true);
-    layer->Set(Config::MAIN_DSP_JIT, false);
+    // The sound processor is left to dolphin: emulated at high level, as
+    // dolphin does by default, except for the games its list turns that off
+    // for (DSPHLE = False, with EnableJIT = True for speed: 76 Neo Geo games
+    // of the Wii's Virtual Console and the Game Boy Interface program at this
+    // pin). Those run the sound processor's own code at low level, on the
+    // free replacement of its ROM that dolphin ships (Data/Sys/GC, in the
+    // package). Forcing high level here overrode the list for every game.
+    // What is pinned is only what the run needs to be the same every time:
+    // the low-level sound processor on the CPU thread (dolphin's default;
+    // no entry of the list sets it).
+    layer->Set(Config::MAIN_DSP_THREAD, false);
     layer->Set(Config::MAIN_AUDIO_BACKEND, std::string(BACKEND_NULLSOUND));
     layer->Set(Config::MAIN_EMULATION_SPEED, 0.0f);
     layer->Set(Config::MAIN_WIIMOTE_CONTINUOUS_SCANNING, false);
@@ -1040,14 +1050,16 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
     return RefuseRunningMachine();
   fprintf(stderr, "[driver] video backend: %s\n",
           g_video_backend ? g_video_backend->GetConfigName().c_str() : "(none)");
-  // what the machine got for the two options dolphin's per-game list sets
-  // most: a project that pinned neither runs the game as dolphin would. Read
-  // from the machine that was started and from the video settings in use,
-  // not from the config they were taken from.
+  // what the machine got for the options dolphin's per-game list sets most:
+  // a project that pinned none runs the game as dolphin would. Read from the
+  // machine that was started and from the video settings in use, not from
+  // the config they were taken from.
   const std::string& game_id = SConfig::GetInstance().GetGameID();
-  fprintf(stderr, "[driver] game %s runs with mmu=%d texture_cache=%d\n",
+  const DSPEmulator* dsp = Sys().GetDSP().GetDSPEmulator();
+  fprintf(stderr, "[driver] game %s runs with mmu=%d texture_cache=%d dsp=%s\n",
           game_id.empty() ? "(none)" : game_id.c_str(), int(Sys().IsMMUMode()),
-          g_ActiveConfig.iSafeTextureCache_ColorSamples);
+          g_ActiveConfig.iSafeTextureCache_ColorSamples,
+          dsp == nullptr ? "none" : dsp->IsLLE() ? "lle" : "hle");
   // NullSound zeroes the mixer's output rate so nothing consumes samples;
   // the harness IS the consumer, at dolphin's canonical output rate.
   if (Sys().GetSoundStream())
