@@ -1,0 +1,52 @@
+diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
+index c340808..d99a16e 100644
+--- a/Source/Core/VideoCommon/Present.cpp
++++ b/Source/Core/VideoCommon/Present.cpp
+@@ -596,6 +596,17 @@ void Presenter::ReleaseXFBContentLock()
+     m_xfb_entry->ReleaseContentLock();
+ }
+ 
++void Presenter::ChimeraDropXFB()
++{
++  ReleaseXFBContentLock();
++  if (m_xfb_entry)
++  {
++    m_xfb_entry->framebuffer.reset();
++    m_xfb_entry->texture.reset();
++    m_xfb_entry.reset();
++  }
++}
++
+ void Presenter::ChangeSurface(void* new_surface_handle)
+ {
+   std::lock_guard<std::mutex> lock(m_swap_mutex);
+diff --git a/Source/Core/VideoCommon/Present.h b/Source/Core/VideoCommon/Present.h
+index 91ba870..04335eb 100644
+--- a/Source/Core/VideoCommon/Present.h
++++ b/Source/Core/VideoCommon/Present.h
+@@ -82,6 +82,11 @@ public:
+ 
+   void ReleaseXFBContentLock();
+ 
++  // chimera: drop the presenter's held XFB entry and its GPU objects before a
++  // graphics context or device rebuild so a dead-device texture cannot survive
++  // into the new device's texture pool.
++  void ChimeraDropXFB();
++
+   // Draws the specified XFB buffer to the screen, performing any post-processing.
+   // Assumes that the backbuffer has already been bound and cleared.
+   virtual void RenderXFBToScreen(const MathUtil::Rectangle<int>& target_rc,
+diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
+index b19f3a8..04353da 100644
+--- a/Source/Core/VideoCommon/TextureCacheBase.cpp
++++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
+@@ -220,6 +220,9 @@ void TextureCacheBase::ChimeraLetGo(const std::function<bool(TCacheEntry*)>& kee
+     }
+   }
+ 
++  if (g_presenter)
++    g_presenter->ChimeraDropXFB();
++
+   m_texture_pool.clear();
+   m_efb_copy_staging_texture_pool.clear();
+   m_readback_texture.reset();

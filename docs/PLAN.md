@@ -1506,3 +1506,55 @@ a state saved and loaded around every frame.
 content. The test channel holds a homebrew program, not a Neo Geo game, and
 the disc is a game the list does not name, given the entry by the test.
 Nothing was tried on a real graphics card, on Windows or on macOS.
+
+## Held OpenGL names deleted before rebuild and presenter XFB dropped (2026-12-16)
+
+Following Chimera's rule for OpenGL cores (2026-12-15, PR #845 and miniBox
+`c655054`), when Chimera's GPU bridge gives Dolphin a fresh OpenGL context
+after a savestate load, restored guest memory keeps its old names up to the
+highest live name of each kind until teardown deletes them. Without deleting
+those stand-ins first, new objects took higher numbers every load.
+
+- **Patch 0035** (`patches/0035-chimera-the-gl-rebuild-deletes-the-names-it-held-first.patch`):
+  deletes old vertex arrays and bounding-box buffers at the top of
+  `OGLGfx::ChimeraRebuildGLObjects()`, resets `g_sampler_cache` and
+  `g_perf_query` before recreating them, destroys EFB pipelines
+  (`FramebufferManager::DestroyShaders()`, including
+  `m_efb_restore_pipeline` and `m_efb_color_resolve_pipeline`) before
+  `ShaderCache::Reload()`, and removes stale-name skipping from
+  `GLVertexFormat`. Reclaimed dead holes for temp shaders and deleted
+  names come from miniBox `c655054`'s guest live-name bitsets.
+- **Patch 0036** (`patches/0036-chimera-drop-presenter-xfb-texture-on-rebuild.patch`):
+  adds `Presenter::ChimeraDropXFB()` and calls it from
+  `TextureCacheBase::ChimeraLetGo()` before `m_texture_pool.clear()`.
+  Releasing `g_presenter->m_xfb_entry`'s framebuffer and texture while
+  tearing down prevents an evicted XFB entry held only by the presenter (such
+  as under 2x internal resolution) from returning to the next device's
+  texture pool and crashing `vmaDestroyImage` on a later Vulkan device
+  rebuild (`vk:internal-resolution` crashed on frame 3 without this fix, and
+  passed all 60 frames with 0 differences after it).
+
+**Tested** on Linux x86-64 with Chimera (`fc46f70d` + measurement patch)
+and miniBox `c655054`:
+
+- **NVIDIA GeForce GTX 1060 6GB, 100 chained savestate loads (30 drawn
+  frames each) after frame 600 on a GameCube disc:** all seven OpenGL name
+  kinds stayed flat from load 1 to load 100 (`texture=32->31`, `buffer=9->9`,
+  `framebuffer=11->11`, `sampler=5->4`, `query=512->512`,
+  `vertexarray=8->8`, `program=46->47`; `reserveNames` mean 0.120 ms,
+  max 1.050 ms). Post-load settle probe matched straight run pixels
+  (0.00% difference across 20 drawn frames) and matched frames 1..4 of the
+  prior published package bit-for-bit.
+- **Second title (WiiWare channel, 100 chained loads after frame 600):**
+  marks stayed flat once the scene settled from load 75 to load 100
+  (`texture=119`, `buffer=9`, `framebuffer=11`, `sampler=14`, `query=512`,
+  `vertexarray=10`, `program=57`; `reserveNames` mean 0.133 ms, max
+  0.818 ms).
+- **Test scripts:** `waterbox/tests/run-frontend.sh` passed 5 ok, 0 failed,
+  3 skipped (`disc:frontend`, `lag:frontend`, `settings:memcard` skipped
+  without commercial discs in `tests/roms-local`); `waterbox/run-gate.sh`
+  passed 30 ok, 0 failed, 10 skipped (commercial disc, Wii, Triforce, F-Zero,
+  MKGP, WAD, and `vk:disc-2x` checks skipped without external discs).
+
+**Not proved.** Commercial titles were not run on Windows or macOS, and the
+GTX 1060 measurements used the measurement harness around `fc46f70d`.

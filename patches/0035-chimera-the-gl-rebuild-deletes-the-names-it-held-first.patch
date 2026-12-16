@@ -1,0 +1,192 @@
+diff --git a/Source/Core/VideoBackends/OGL/OGLBoundingBox.cpp b/Source/Core/VideoBackends/OGL/OGLBoundingBox.cpp
+index 19b3d01..d829b07 100644
+--- a/Source/Core/VideoBackends/OGL/OGLBoundingBox.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLBoundingBox.cpp
+@@ -17,6 +17,13 @@ OGLBoundingBox::~OGLBoundingBox()
+     glDeleteBuffers(1, &m_buffer_id);
+ }
+ 
++void OGLBoundingBox::ChimeraForget()
++{
++  if (m_buffer_id)
++    glDeleteBuffers(1, &m_buffer_id);
++  m_buffer_id = 0;
++}
++
+ bool OGLBoundingBox::Initialize()
+ {
+   const BBoxType initial_values[NUM_BBOX_VALUES] = {0, 0, 0, 0};
+diff --git a/Source/Core/VideoBackends/OGL/OGLBoundingBox.h b/Source/Core/VideoBackends/OGL/OGLBoundingBox.h
+index 854f217..4650f09 100644
+--- a/Source/Core/VideoBackends/OGL/OGLBoundingBox.h
++++ b/Source/Core/VideoBackends/OGL/OGLBoundingBox.h
+@@ -17,6 +17,10 @@ public:
+ 
+   bool Initialize() override;
+ 
++  // chimera: the buffer's old name deleted, before the GL rebuild after a load
++  // makes anything (OGLGfx::ChimeraRebuildGLObjects); Initialize makes it again
++  void ChimeraForget();
++
+ protected:
+   std::vector<BBoxType> Read(u32 index, u32 length) override;
+   void Write(u32 index, std::span<const BBoxType> values) override;
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+index 337e2ef..94f213c 100644
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+@@ -751,6 +751,30 @@ SurfaceInfo OGLGfx::GetSurfaceInfo() const
+ 
+ void OGLGfx::ChimeraRebuildGLObjects()
+ {
++  // The names held from before the load are deleted before they are made again
++  // (Chimera's rule for cores, 2026-12-15). In the fresh context Chimera takes
++  // again, as an empty stand-in, every name up to the highest of each kind the
++  // restored memory holds; a name the rebuild forgets without deleting stays
++  // taken, its new object gets a number above it, and that highest name rose
++  // with every load (for example: 512 queries, 6 vertex arrays, 2
++  // samplers and 1 buffer a load). Deleting a stand-in frees its number for
++  // the new object.
++  //
++  // The vertex arrays and the bounding box's buffer go here, before anything
++  // is made: other objects of their kinds are made below (the attributeless
++  // vertex array, the stream buffers), and an old name deleted after a new
++  // object of its kind was made could be that new object's name (chimera#367).
++  // The samplers and the queries have one maker each, and their old names go
++  // just before it, below. The rest already deletes its old names before it
++  // makes new ones: the uniform and stream buffers, the shared framebuffers,
++  // the texture cache (before this function), the shader cache (Reload) and
++  // the EFB's pipelines. A shader's old name is deleted with glDeleteShader as
++  // usual; Chimera's stand-in for it is a program, and Chimera frees the
++  // number whichever of the two calls names it.
++  VertexLoaderManager::ChimeraRemakeFormats(
++      [](NativeVertexFormat* format) { static_cast<GLVertexFormat*>(format)->ChimeraForget(); });
++  static_cast<OGLBoundingBox*>(g_bounding_box.get())->ChimeraForget();
++
+   // The teardown of a dead context's names leaves errors queued; the init paths
+   // below assert a clean slate, so drain first.
+   while (glGetError() != GL_NO_ERROR)
+@@ -807,8 +831,13 @@ void OGLGfx::ChimeraRebuildGLObjects()
+   glDeleteFramebuffers(1, &m_shared_draw_framebuffer);
+   glGenFramebuffers(1, &m_shared_read_framebuffer);
+   glGenFramebuffers(1, &m_shared_draw_framebuffer);
++  // The old sampler cache and perf query are let go of (their destructors
++  // delete their names) before the new ones are made: an assignment alone made
++  // the new names first, above the old ones still taken.
++  g_sampler_cache.reset();
+   g_sampler_cache = std::make_unique<SamplerCache>();
+   static_cast<OGLBoundingBox*>(g_bounding_box.get())->Initialize();
++  g_perf_query.reset();
+   g_perf_query = GetPerfQuery(IsGLES());
+ 
+   // Everything the higher layers cached named the gone context too. Drop it and
+@@ -841,6 +870,9 @@ void OGLGfx::ChimeraRebuildGLObjects()
+   // state taken between two draws of one configuration brought that pointer
+   // back with it.
+   g_vertex_manager->InvalidatePipelineObject();
++  // Delete old EFB pipelines before ShaderCache::Reload() compiles new ones,
++  // so their old GL program names are freed before new programs are created.
++  g_framebuffer_manager->DestroyShaders();
+   g_shader_cache->Reload();
+   // The EFB's own pipelines after the shader cache's, as at start-up and in
+   // the Vulkan rebuild: they are linked from the shader cache's shared shaders,
+diff --git a/Source/Core/VideoBackends/OGL/OGLNativeVertexFormat.cpp b/Source/Core/VideoBackends/OGL/OGLNativeVertexFormat.cpp
+index 2ecfd4b..7fc29ab 100644
+--- a/Source/Core/VideoBackends/OGL/OGLNativeVertexFormat.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLNativeVertexFormat.cpp
+@@ -54,14 +54,26 @@ GLVertexFormat::GLVertexFormat(const PortableVertexDeclaration& vtx_decl)
+ 
+ // chimera: a fresh GL context after a load has none of the vertex arrays, and
+ // the format is kept - pipelines the shader cache makes again point at it - so
+-// its array is made again in place. The old name is not deleted. In the fresh
+-// context it is either nothing or a name this rebuild has just handed out: a
+-// state taken in another process (a project opened again, its greenzone read
+-// back from disk) holds names this process never reserved, so the old name of
+-// one format could be the new array of the format remade before it, and
+-// deleting it left that format drawing through a deleted array, its vertex
+-// colours read as black (chimera#367). A name left alone costs nothing and
+-// goes with the context.
++// its array is made again in place (OGLGfx::ChimeraRebuildGLObjects).
++//
++// The old name is deleted first, by ChimeraForget, for every format before any
++// vertex array is made. In the fresh context Chimera takes again every name up
++// to the highest the restored memory holds, as an empty stand-in; a name left
++// alone stays taken, the new array gets a number above it, and that highest
++// name rose with every load (for example 6 arrays a load). Deleting it
++// frees the number for the new array. Deleting it only after a new array had
++// been made was what chimera#367 was: the old name of one format could be the
++// new array of the format made just before it, and that format drew through a
++// deleted array. With every old name gone before the first new one is made,
++// no old name can be a new array.
++void GLVertexFormat::ChimeraForget()
++{
++  ProgramShaderCache::InvalidateVertexFormatIfBound(VAO);
++  if (VAO)
++    glDeleteVertexArrays(1, &VAO);
++  VAO = 0;
++}
++
+ void GLVertexFormat::ChimeraRemake()
+ {
+   ProgramShaderCache::InvalidateVertexFormatIfBound(VAO);
+diff --git a/Source/Core/VideoBackends/OGL/OGLVertexManager.h b/Source/Core/VideoBackends/OGL/OGLVertexManager.h
+index a99be76..6bbf37e 100644
+--- a/Source/Core/VideoBackends/OGL/OGLVertexManager.h
++++ b/Source/Core/VideoBackends/OGL/OGLVertexManager.h
+@@ -23,6 +23,9 @@ public:
+   // chimera: the vertex array again, in the context there is now and on the
+   // stream buffers there are now (OGLGfx::ChimeraRebuildGLObjects)
+   void ChimeraRemake();
++  // chimera: the vertex array's old name deleted, before any format makes its
++  // array again (OGLGfx::ChimeraRebuildGLObjects)
++  void ChimeraForget();
+ 
+   GLuint VAO;
+ 
+diff --git a/Source/Core/VideoCommon/FramebufferManager.cpp b/Source/Core/VideoCommon/FramebufferManager.cpp
+index e5b8835..dc45a32 100644
+--- a/Source/Core/VideoCommon/FramebufferManager.cpp
++++ b/Source/Core/VideoCommon/FramebufferManager.cpp
+@@ -142,12 +142,17 @@ void FramebufferManager::RecreateEFBFramebuffer(int efb_scale)
+     PanicAlertFmt("Failed to recreate EFB framebuffer");
+ }
+ 
+-void FramebufferManager::RecompileShaders()
++void FramebufferManager::DestroyShaders()
+ {
+   DestroyPokePipelines();
+   DestroyClearPipelines();
+   DestroyConversionPipelines();
+   DestroyReadbackPipelines();
++}
++
++void FramebufferManager::RecompileShaders()
++{
++  DestroyShaders();
+   if (!CompileReadbackPipelines() || !CompileConversionPipelines() || !CompileClearPipelines() ||
+       !CompilePokePipelines())
+   {
+@@ -732,6 +737,8 @@ bool FramebufferManager::CompileReadbackPipelines()
+ 
+ void FramebufferManager::DestroyReadbackPipelines()
+ {
++  m_efb_restore_pipeline.reset();
++  m_efb_color_resolve_pipeline.reset();
+   m_efb_depth_resolve_pipeline.reset();
+   m_efb_depth_cache.copy_pipeline.reset();
+   m_efb_color_cache.copy_pipeline.reset();
+diff --git a/Source/Core/VideoCommon/FramebufferManager.h b/Source/Core/VideoCommon/FramebufferManager.h
+index af72112..da7e9ab 100644
+--- a/Source/Core/VideoCommon/FramebufferManager.h
++++ b/Source/Core/VideoCommon/FramebufferManager.h
+@@ -90,6 +90,10 @@ public:
+   // Recreate EFB framebuffers, call when the EFB size (IR) changes.
+   void RecreateEFBFramebuffer(int efb_scale);
+ 
++  // Destroy EFB pipelines before shader cache reload so their old GL program
++  // names are freed before new shaders and pipelines are made.
++  void DestroyShaders();
++
+   // Recompile shaders, use when MSAA mode changes.
+   void RecompileShaders();
+ 

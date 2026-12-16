@@ -10,7 +10,7 @@ also built natively as a reference, and the gate holds the two byte-identical.
 ## Layout
 
 - `extern/dolphin` - upstream Dolphin, a pinned submodule with its own submodules. Never edited in place.
-- `patches/` - 34 numbered patches applied to `extern/dolphin`.
+- `patches/` - 36 numbered patches applied to `extern/dolphin`.
 - `waterbox/configure-flags.sh` - the one CMake option set both flavors use (`DOLPHIN_OPTS`); sourced, not run. `guest-toolchain.cmake` - the miniBox guest as a CMake toolchain.
 - `waterbox/build-native.sh`, `native.mk` - the native reference: `build/native`, then `waterbox/obj-native/run-native`.
 - `waterbox/build-guest.sh`, `guest.mk`, `build-core.sh` - the guest: `build/guest`, then `waterbox/bin/core.wbx` and `waterbox/bin/run-wbx`. `build-package.sh` runs them and writes the package.
