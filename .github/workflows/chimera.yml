@@ -215,6 +215,9 @@ jobs:
           MINIBOX_SYSROOT: ${{ github.workspace }}/chimera-checkout/extern/chimera-common-minibox/build/meson-cpp/guest-sysroot
         run: ./waterbox/build-package.sh -m "$PWD/chimera-checkout/extern/chimera-common-minibox" -r "$PWD/chimera-checkout"
 
+      - name: Package contract tests
+        run: chimera-checkout/build/meson-linux/source/ui/test-packages "$GITHUB_WORKSPACE/chimera-checkout/build/Cores"
+
       - name: Frontend gate
         run: ./waterbox/tests/run-frontend.sh --chimera-root "$GITHUB_WORKSPACE/chimera-checkout"
 
