@@ -156,6 +156,63 @@ if cmp -s "$work/pp-n.txt" "$work/pp-g.txt" && ! cmp -s "$work/pp-n.txt" "$work/
 	PASS "ports leg - a second controller is a different machine, equal across flavors"
 else FAIL "ports leg"; fi
 
+# ---- live memory card eject, reinsert and multi-card swap (chimera#886) ----
+# Wires after the 4 GameCube pads (0..47) and 3 disc controls (48..50):
+#   51 Prev MCA, 52 Next MCA, 53 MCA Swap, 54 Prev MCB, 55 Next MCB, 56 MCB Swap.
+# Uses 3 distinct 512 KiB raw GameCube cards (cardA, cardB, cardC) and probes
+# live EXI Slot A and Slot B presence and card bytes across frame-0 unplug,
+# reinsert, multi-card swap, collision guard, rerecord and 3-card export.
+mc="$work/mcswap"
+mkdir -p "$mc" "$mc/exp"
+python3 - "$mc/cardA.raw" "$mc/cardB.raw" "$mc/cardC.raw" <<'PYGC3'
+import sys
+size = 4 * 1024 * 8 * 16  # 4 Mbit (512 KiB, 59 blocks)
+for path, tag in [(sys.argv[1], b"GC_CARD_A_SLOT01"), (sys.argv[2], b"GC_CARD_B_SLOT02"), (sys.argv[3], b"GC_CARD_C_SLOT03")]:
+    d = bytearray(b"\xff" * size)
+    d[0x20:0x30] = tag
+    open(path, "wb").write(d)
+PYGC3
+# Frame 1..3: MCA unplugged (53 held); Frame 4: MCA released (reinserts cardA);
+# Frame 5..6: MCA unplugged + Prev MCA (51) -> selects cardC; Frame 7: MCA released -> inserts cardC;
+# Frame 8..9: MCB unplugged (56) + Next MCB (55) -> selects cardC (in slot A); Frame 10: MCB released -> collision guard keeps slot B absent;
+# Frame 11: MCB unplugged + Next MCB (55) -> selects cardA; Frame 12: MCB released -> inserts cardA.
+mc_press="--press 1:3:53 --press 5:2:53 --press 5:1:51 --press 8:2:56 --press 8:1:55 --press 11:1:56 --press 11:1:55"
+# shellcheck disable=SC2086
+"$here/obj-native/run-native" --sys "$sys" --user "$mc/u" --memcard-b --memcard-probe \
+	--save "cardA.raw=$mc/cardA.raw" --save "cardB.raw=$mc/cardB.raw" --save "cardC.raw=$mc/cardC.raw" \
+	--frames 13 --report 1 $mc_press "$swiss" 2> "$mc/n.err" | grep '^frame' > "$mc/n.txt"
+# shellcheck disable=SC2086
+"$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$sys" \
+	--settings '{"memcard_a":true,"memcard_b":true,"memcard_probe":true}' \
+	--save "cardA.raw=$mc/cardA.raw" --save "cardB.raw=$mc/cardB.raw" --save "cardC.raw=$mc/cardC.raw" \
+	--frames 13 --report 1 $mc_press --savedata-out "$mc/exp" "$swiss" 2> "$mc/w.err" | grep '^frame' > "$mc/w.txt"
+# shellcheck disable=SC2086
+"$here/bin/run-wbx" "$here/bin/core.wbx" --sys "$sys" \
+	--settings '{"memcard_a":true,"memcard_b":true,"memcard_probe":true}' \
+	--save "cardA.raw=$mc/cardA.raw" --save "cardB.raw=$mc/cardB.raw" --save "cardC.raw=$mc/cardC.raw" \
+	--frames 13 --report 1 $mc_press --rerecord "$swiss" 2> "$mc/rr.err" | grep '^frame' > "$mc/rr.txt"
+grep '^Memcard probe ' "$mc/n.err" > "$mc/p.n"
+grep '^Memcard probe ' "$mc/w.err" > "$mc/p.w"
+grep '^Memcard probe ' "$mc/rr.err" > "$mc/p.rr"
+mc_why=""
+[ -s "$mc/n.txt" ] && cmp -s "$mc/n.txt" "$mc/w.txt" || mc_why="$mc_why native!=sandbox frames;"
+cmp -s "$mc/w.txt" "$mc/rr.txt" || mc_why="$mc_why rerecord frames differed;"
+cmp -s "$mc/p.n" "$mc/p.w" || mc_why="$mc_why native!=sandbox probe;"
+cmp -s "$mc/p.w" "$mc/p.rr" || mc_why="$mc_why rerecord probe differed;"
+grep -q '^Memcard probe f=0 sA=0:0:ABSENT sB=1:524288:GC_CARD_B_SLOT02$' "$mc/p.n" || mc_why="$mc_why f=0 unplug failed;"
+grep -q '^Memcard probe f=3 sA=1:524288:GC_CARD_A_SLOT01 sB=1:524288:GC_CARD_B_SLOT02$' "$mc/p.n" || mc_why="$mc_why f=3 reinsert failed;"
+grep -q '^Memcard probe f=6 sA=1:524288:GC_CARD_C_SLOT03 sB=1:524288:GC_CARD_B_SLOT02$' "$mc/p.n" || mc_why="$mc_why f=6 swap-to-C failed;"
+grep -q '^Memcard probe f=9 sA=1:524288:GC_CARD_C_SLOT03 sB=0:0:ABSENT$' "$mc/p.n" || mc_why="$mc_why f=9 collision guard failed;"
+grep -q '^Memcard probe f=11 sA=1:524288:GC_CARD_C_SLOT03 sB=1:524288:GC_CARD_A_SLOT01$' "$mc/p.n" || mc_why="$mc_why f=11 slotB swap-to-A failed;"
+if ! cmp -s "$mc/cardA.raw" "$mc/exp/cardA.raw" || ! cmp -s "$mc/cardB.raw" "$mc/exp/cardB.raw" || ! cmp -s "$mc/cardC.raw" "$mc/exp/cardC.raw"; then
+	mc_why="$mc_why 3-card export mismatch;"
+fi
+if [ -z "$mc_why" ]; then
+	PASS "memcard:swap leg - frame-0 unplug, reinsert, multi-card swap on Slots A and B, collision guard, rerecord and 3-card export: native == sandbox"
+else
+	FAIL "memcard:swap leg - ${mc_why# } ($(tr '\n' ';' < "$mc/p.n" | cut -c1-160))"
+fi
+
 # ---- a Wii program written here (chimera#820) --------------------------------
 # Three instructions: a branch to itself, then one Dolphin reads to tell a
 # Wii program from a GameCube one (mtspr HID4, r0), never run. It never sets

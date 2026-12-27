@@ -44,6 +44,8 @@
 		"setting.machine.about": "Vilken maskin projektet är: en GameCube, en Wii eller ett Triforce-arkadkort. Valet sparas i projektet och registreras i filmen. Kärnan gissar det aldrig utifrån spelfilen, och ett spel för en annan maskin vägras. En GameCube har platser för minneskort, och en Wii sparar sina sparfiler i sitt interna minne (NAND). 'triforce' är arkadkortet som Sega, Namco och Nintendo byggde av GameCube-hårdvara (Virtua Striker, F-Zero AX, Mario Kart Arcade GP). En Triforce-skivavbildning är märkt som sådan, och projektet måste säga 'triforce' för att starta en.",
 		"setting.memcard_a": "Minneskort i plats A",
 		"setting.memcard_a.about": "Om ett minneskort finns i den första platsen. Spel letar efter ett kort på sin första skärm och beter sig olika utan ett, så detta är en del av maskinen. Kortets innehåll väljs inte här. Det kommer från projektets sparfil och går tillbaka dit.",
+		"setting.memcard_b": "Minneskort i plats B",
+		"setting.memcard_b.about": "Om ett minneskort finns i den andra platsen. Spel letar efter ett kort på sin första skärm och beter sig olika utan ett, så detta är en del av maskinen. Kortets innehåll väljs inte här. Det kommer från projektets sparfil och går tillbaka dit.",
 		"setting.mmu": "Aktivera MMU",
 		"setting.mmu.about": "Den fullständiga emuleringen av minneshantering i Dolphin (Inställningar > Avancerat > Aktivera MMU). Några spel behöver den för att köras rätt, och TASVideos kräver den för dem. Av överlåter det åt Dolphin, som självt slår på den för spelen på sin egen lista över spel som behöver den. På är långsammare. Det ändrar hur processorn beter sig, med båda renderarna, så en film registrerar den och behöver samma värde för att spelas upp.",
 		"setting.msaa": "Kantutjämning (MSAA)",

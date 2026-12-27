@@ -44,6 +44,8 @@
 		"setting.machine.about": "Dự án này là máy nào: GameCube, Wii, hay bo arcade Triforce. Lựa chọn được lưu trong dự án và ghi vào bản ghi. Lõi không bao giờ đoán nó từ tệp trò chơi, và một trò chơi dành cho máy khác sẽ bị từ chối. GameCube có khe thẻ nhớ, còn Wii giữ bản lưu trong bộ nhớ nội bộ (NAND). 'triforce' là bo arcade mà Sega, Namco và Nintendo làm từ phần cứng GameCube (Virtua Striker, F-Zero AX, Mario Kart Arcade GP). Một ảnh đĩa Triforce được đánh dấu như vậy, và dự án phải ghi 'triforce' để khởi động nó.",
 		"setting.memcard_a": "Thẻ nhớ ở khe A",
 		"setting.memcard_a.about": "Có thẻ nhớ ở khe đầu tiên hay không. Trò chơi kiểm tra thẻ ở màn hình đầu và hành xử khác nếu không có thẻ, nên điều này là một phần của máy. Nội dung của thẻ không được chọn ở đây. Nó đến từ dữ liệu lưu của dự án và được trả lại đó.",
+		"setting.memcard_b": "Thẻ nhớ ở khe B",
+		"setting.memcard_b.about": "Có thẻ nhớ ở khe thứ hai hay không. Trò chơi kiểm tra thẻ ở màn hình đầu và hành xử khác nếu không có thẻ, nên điều này là một phần của máy. Nội dung của thẻ không được chọn ở đây. Nó đến từ dữ liệu lưu của dự án và được trả lại đó.",
 		"setting.mmu": "Bật MMU",
 		"setting.mmu.about": "Mô phỏng quản lý bộ nhớ đầy đủ của Dolphin (Config > Advanced > Enable MMU). Một vài trò chơi cần nó để chạy đúng, và TASVideos yêu cầu nó cho các game đó. Tắt thì để Dolphin quyết định: Dolphin tự bật nó cho các trò chơi nằm trong danh sách riêng của nó về các trò chơi cần nó. Bật thì chậm hơn. Nó đổi cách bộ xử lý hoạt động, với cả hai renderer, nên bản ghi ghi lại nó và cần cùng giá trị để phát.",
 		"setting.msaa": "Khử răng cưa (MSAA)",

@@ -462,8 +462,13 @@ int main(int argc, char **argv)
 
 	long lag = 0;
 	for (long f = 1; f <= frames; f++) {
-		for (int pi = 0; pi < presses; pi++)
-			SetButton(press[pi].index, f >= press[pi].first && f < press[pi].first + press[pi].count);
+		for (int pi = 0; pi < presses; pi++) {
+			int held = 0;
+			for (int pj = 0; pj < presses; pj++)
+				if (press[pj].index == press[pi].index && f >= press[pj].first && f < press[pj].first + press[pj].count)
+					held = 1;
+			SetButton(press[pi].index, held);
+		}
 		for (int ai = 0; ai < naxes; ai++)
 			SetAxis(axis[ai].index, axis[ai].value);
 		if (rerecord) {

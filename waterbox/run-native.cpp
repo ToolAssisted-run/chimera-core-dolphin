@@ -295,6 +295,34 @@ int main(int argc, char** argv)
     }
     else if (!strcmp(argv[i], "--wii-savedata") && i + 1 < argc)
       chimera_dolphin_set_wii_savedata(argv[++i]);
+    else if (!strcmp(argv[i], "--memcard-b"))
+      chimera_dolphin_set_memcard_b(1);
+    else if (!strcmp(argv[i], "--memcard-probe"))
+      chimera_dolphin_set_memcard_probe(1);
+    else if (!strcmp(argv[i], "--save") && i + 1 < argc)
+    {
+      const char* spec = argv[++i];
+      const char* eq = strchr(spec, '=');
+      if (!eq || eq == spec)
+      {
+        fprintf(stderr, "--save wants <name>=<path>\n");
+        return 2;
+      }
+      std::string name(spec, static_cast<size_t>(eq - spec));
+      FILE* sf = fopen(eq + 1, "rb");
+      if (!sf)
+      {
+        fprintf(stderr, "--save: cannot open %s\n", eq + 1);
+        return 2;
+      }
+      fseek(sf, 0, SEEK_END);
+      const long sz = ftell(sf);
+      fseek(sf, 0, SEEK_SET);
+      std::vector<uint8_t> buf(sz > 0 ? static_cast<size_t>(sz) : 0);
+      if (!buf.empty() && fread(buf.data(), 1, buf.size(), sf) == buf.size())
+        chimera_dolphin_add_memcard(name.c_str(), buf.data(), static_cast<uint32_t>(buf.size()));
+      fclose(sf);
+    }
     else if (!strcmp(argv[i], "--segaboot") && i + 1 < argc)
       chimera_dolphin_set_sega_boot(argv[++i]);  // the Triforce's firmware
     else if (!strcmp(argv[i], "--print-options"))
@@ -406,7 +434,11 @@ int main(int argc, char** argv)
     {
       // the wire order of the panel, as the sandbox's entry point reads it:
       // a GameCube pad's twelve buttons, or a Triforce cabinet's fifteen
-      const bool held = f >= press[pi].first && f < press[pi].first + press[pi].count;
+      bool held = false;
+      for (int pj = 0; pj < presses; pj++)
+        if (press[pj].index == press[pi].index && f >= press[pj].first &&
+            f < press[pj].first + press[pj].count)
+          held = true;
       if (chimera_dolphin_triforce())
       {
         chimera_dolphin_set_triforce_control(press[pi].index / 15, press[pi].index % 15, held);

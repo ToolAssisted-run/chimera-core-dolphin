@@ -44,6 +44,8 @@
 		"setting.machine.about": "此專案是哪一種機器：GameCube、Wii，或 Triforce 街機基板。此選擇會保存在專案中並記錄於影片裡。核心絕不會從遊戲檔案推測它，另一種機器的遊戲會被拒絕。GameCube 有記憶卡槽，Wii 則將存檔保存在其內部記憶體（NAND）中。'triforce' 是 Sega、Namco 與 Nintendo 以 GameCube 硬體製作的街機基板（Virtua Striker、F-Zero AX、Mario Kart Arcade GP）。Triforce 光碟映像會被標示為如此，而專案必須選擇 'triforce' 才能啟動它。",
 		"setting.memcard_a": "插槽 A 的記憶卡",
 		"setting.memcard_a.about": "第一個插槽中是否有記憶卡。遊戲在第一個畫面會檢查是否有卡，沒有卡時的表現會不同，因此這是機器的一部分。卡的內容不在此選擇，而是來自專案的存檔資料，並會寫回該處。",
+		"setting.memcard_b": "插槽 B 的記憶卡",
+		"setting.memcard_b.about": "第二個插槽中是否有記憶卡。遊戲在第一個畫面會檢查是否有卡，沒有卡時的表現會不同，因此這是機器的一部分。卡的內容不在此選擇，而是來自專案的存檔資料，並會寫回該處。",
 		"setting.mmu": "啟用 MMU",
 		"setting.mmu.about": "Dolphin 完整的記憶體管理模擬（Config > Advanced > Enable MMU）。有些遊戲需要它才能正確執行，TASVideos 也要求這些遊戲開啟它。關閉則交給 Dolphin 決定：對於它自帶的需要 MMU 的遊戲清單中的遊戲，Dolphin 會自行開啟。開啟會較慢。它會改變處理器的行為，無論使用哪種渲染器，因此影片會記錄它，且需要相同的數值才能播放。",
 		"setting.msaa": "抗鋸齒 (MSAA)",

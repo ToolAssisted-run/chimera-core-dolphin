@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <strings.h>
+#include <vector>
 
 #include <sys/mman.h>
 
@@ -92,6 +94,8 @@ ECL_EXPORT int Init(void)
   chimera_dolphin_set_machine(machine);
   g_wii = strcmp(machine, "wii") == 0;
   chimera_dolphin_set_memcard_a(wbx_setting_bool("memcard_a", 1));
+  chimera_dolphin_set_memcard_b(wbx_setting_bool("memcard_b", 0));
+  chimera_dolphin_set_memcard_probe(wbx_setting_bool("memcard_probe", 0));
   chimera_dolphin_set_widescreen(wbx_setting_bool("widescreen", 0));
   // The Triforce's firmware is mounted under its id when the project asked
   // for it; a cabinet that was given none has no test menu.
@@ -104,26 +108,49 @@ ECL_EXPORT int Init(void)
     }
   }
   // a Wii's saves arrive as a .zip in the Save data slot; a GameCube's are
-  // its card images, which the machine opens by name itself
+  // raw memory card images (.raw) loaded into the live swap pool
   {
-    char sd[256] = "";
-    if (wbx_slot_first("savedata", sd, sizeof sd) && strlen(sd) > 4 &&
-        strcmp(sd + strlen(sd) - 4, ".zip") == 0)
+    const int nsd = wbx_slot_count("savedata");
+    for (int i = 0; i < nsd; i++)
     {
-      // the slot names the file; a save may be mounted under that name, at
-      // the root, or under savedata/ where the machine opens its cards
-      char path[300];
+      char sd[256] = "";
+      if (!wbx_slot_name("savedata", i, sd, sizeof sd))
+        continue;
+      const size_t len = strlen(sd);
+      char path[300] = "";
       const char* forms[] = {"%s", "/%s", "savedata/%s"};
+      FILE* found = nullptr;
       for (const char* form : forms)
       {
         snprintf(path, sizeof path, form, sd);
-        if (FILE* f = fopen(path, "rb"))
-        {
-          fclose(f);
+        found = fopen(path, "rb");
+        if (found)
           break;
-        }
       }
-      chimera_dolphin_set_wii_savedata(path);
+      if (!found)
+        continue;
+      if (len > 4 && strcasecmp(sd + len - 4, ".zip") == 0)
+      {
+        fclose(found);
+        chimera_dolphin_set_wii_savedata(path);
+      }
+      else if (len > 4 && strcasecmp(sd + len - 4, ".raw") == 0)
+      {
+        fseek(found, 0, SEEK_END);
+        const long sz = ftell(found);
+        fseek(found, 0, SEEK_SET);
+        if (sz > 0 && sz <= (16 << 20))
+        {
+          std::vector<uint8_t> buf(static_cast<size_t>(sz));
+          if (fread(buf.data(), 1, buf.size(), found) == buf.size())
+            chimera_dolphin_add_memcard(sd, buf.data(), static_cast<uint32_t>(buf.size()));
+        }
+        fclose(found);
+      }
+      else
+      {
+        fclose(found);
+      }
     }
   }
   // the emulation options a project pins (chimera#149): absent = dolphin's default
@@ -265,12 +292,24 @@ ECL_EXPORT int IsButtonActive(int32_t index)
   if (chimera_dolphin_triforce())
     return index >= 0 && index < 2 * kTriforceButtons;
   // after the pads the console's own controls: the selector when there is
-  // more than one disc to choose from, the lid when there is a disc at all
+  // more than one disc to choose from, the lid when there is a disc at all,
+  // and on GameCube the live memory card swap controls for slots A and B
   const int pads = 4 * (g_wii ? kWiiButtons : 12);
   if (index == pads || index == pads + 1)
     return chimera_dolphin_disc_count() > 1;
   if (index == pads + 2)
     return chimera_dolphin_disc_count() > 0;
+  if (!g_wii)
+  {
+    if (index == pads + 3 || index == pads + 4)
+      return chimera_dolphin_memcard_enabled(0) && chimera_dolphin_memcard_pool_count() > 1;
+    if (index == pads + 5)
+      return chimera_dolphin_memcard_enabled(0);
+    if (index == pads + 6 || index == pads + 7)
+      return chimera_dolphin_memcard_enabled(1) && chimera_dolphin_memcard_pool_count() > 1;
+    if (index == pads + 8)
+      return chimera_dolphin_memcard_enabled(1);
+  }
   if (g_wii)
     return index >= 0 && index < pads &&
            WiiButtonLive(chimera_dolphin_port_device(index / kWiiButtons), index % kWiiButtons);
@@ -458,6 +497,41 @@ ECL_EXPORT int64_t GetMemoryDomainSize(int i)
 ECL_EXPORT int GetMemoryDomainWritable(int i)
 {
   return i >= 0 && i < 3;
+}
+
+ECL_EXPORT int32_t GetDriveCount(void)
+{
+  return chimera_dolphin_drive_count();
+}
+
+ECL_EXPORT const char* GetDriveName(int32_t i)
+{
+  return chimera_dolphin_drive_name(i);
+}
+
+ECL_EXPORT int32_t GetDriveLight(int32_t i)
+{
+  return chimera_dolphin_drive_light(i);
+}
+
+ECL_EXPORT int32_t GetDriveMediaCount(int32_t i)
+{
+  return chimera_dolphin_drive_media_count(i);
+}
+
+ECL_EXPORT const char* GetDriveMediaName(int32_t i, int32_t m)
+{
+  return chimera_dolphin_drive_media_name(i, m);
+}
+
+ECL_EXPORT int32_t GetDriveMediaSelected(int32_t i)
+{
+  return chimera_dolphin_drive_media_selected(i);
+}
+
+ECL_EXPORT int32_t GetDriveMediaInserted(int32_t i)
+{
+  return chimera_dolphin_drive_media_inserted(i);
 }
 
 }  // extern "C"

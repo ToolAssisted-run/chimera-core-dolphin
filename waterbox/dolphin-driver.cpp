@@ -39,6 +39,8 @@
 #include "Core/HW/DVD/DVDInterface.h"
 #include "DiscIO/Volume.h"
 #include "DiscIO/VolumeDisc.h"
+#include "Core/HW/EXI/EXI.h"
+#include "Core/HW/EXI/EXI_Channel.h"
 #include "Core/HW/EXI/EXI_Device.h"
 #include "Core/HW/Memmap.h"
 #include "Core/HW/SI/SI_Device.h"
@@ -127,6 +129,28 @@ static bool s_lag_by_picture = true;
 static std::atomic<bool> s_picture_new;
 static Common::EventHook s_picture_hook;
 static bool s_memcard_a = true;
+static bool s_memcard_b = false;
+
+// ---- live memory card swap (chimera#886) -----------------------------------
+static constexpr int kMaxMemcards = 8;
+struct MemcardPoolEntry
+{
+  std::string name;
+  std::vector<uint8_t> data;
+};
+static MemcardPoolEntry s_card_pool[kMaxMemcards];
+static int s_card_pool_count = 0;
+static int s_card_init_idx[2] = {-1, -1};
+static int s_card_selected[2] = {0, 0};
+static int s_card_inserted[2] = {-1, -1};
+static bool s_card_ejected[2] = {false, false};
+static int s_card_loading_idx[2] = {-1, -1};
+static uint32_t s_card_activity[2] = {0, 0};
+static uint32_t s_card_activity_prev[2] = {0, 0};
+static int s_card_activity_now[2] = {0, 0};
+static uint8_t s_mc_console[6], s_mc_console_was[6];
+static bool s_memcard_probe = false;
+static int s_memcard_probe_frame = 0;
 // The Wii's "Screen: Widescreen" system setting, which a Wii game reads from
 // its SYSCONF to choose 16:9 or 4:3 (chimera#147). Part of the machine: the
 // game draws differently, so a movie records it. A GameCube has no such
@@ -306,6 +330,26 @@ extern "C" void Chimera_RegisterMemcard(int slot, const char* filename, uint8_t*
   s_memcard[slot].name = base ? base + 1 : filename;
   s_memcard[slot].data = data;
   s_memcard[slot].size = size;
+}
+
+extern "C" int Chimera_LoadMemcard(int slot, uint8_t* dst, uint32_t* out_size)
+{
+  if (slot < 0 || slot > 1 || !out_size)
+    return 0;
+  const int idx = s_card_loading_idx[slot];
+  if (idx < 0 || idx >= s_card_pool_count || s_card_pool[idx].data.empty())
+    return 0;
+  const uint32_t sz = static_cast<uint32_t>(s_card_pool[idx].data.size());
+  *out_size = sz;
+  if (dst)
+    memcpy(dst, s_card_pool[idx].data.data(), sz);
+  return 1;
+}
+
+extern "C" void Chimera_MemcardActivity(int slot)
+{
+  if (slot == 0 || slot == 1)
+    s_card_activity[slot]++;
 }
 
 // ---- audio out ------------------------------------------------------------
@@ -555,7 +599,8 @@ public:
     // raw cards, not GCI folders: one buffer is one save-data file
     layer->Set(Config::MAIN_SLOT_A, s_memcard_a ? ExpansionInterface::EXIDeviceType::MemoryCard :
                                                   ExpansionInterface::EXIDeviceType::None);
-    layer->Set(Config::MAIN_SLOT_B, ExpansionInterface::EXIDeviceType::None);
+    layer->Set(Config::MAIN_SLOT_B, s_memcard_b ? ExpansionInterface::EXIDeviceType::MemoryCard :
+                                                  ExpansionInterface::EXIDeviceType::None);
     layer->Set(Common::Log::LOGGER_VERBOSITY, Common::Log::LogLevel::LINFO);
   }
   void Save(Config::Layer*) override {}
@@ -1002,6 +1047,62 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
       return 0;
     s_disc_count = 0;
   }
+  // Assign any supplied .raw cards to initial GameCube slots before BootCore
+  // creates the EXI memory card devices so Chimera_LoadMemcard feeds them in.
+  s_card_init_idx[0] = s_card_init_idx[1] = -1;
+  s_card_loading_idx[0] = s_card_loading_idx[1] = -1;
+  s_card_inserted[0] = s_card_inserted[1] = -1;
+  s_card_selected[0] = s_card_selected[1] = 0;
+  s_card_ejected[0] = s_card_ejected[1] = false;
+  s_card_activity[0] = s_card_activity[1] = 0;
+  s_card_activity_prev[0] = s_card_activity_prev[1] = 0;
+  s_card_activity_now[0] = s_card_activity_now[1] = 0;
+  memset(s_mc_console_was, 0, sizeof s_mc_console_was);
+  s_memcard_probe_frame = 0;
+  if (strcmp(s_machine, "wii") != 0 && !Triforce() && s_card_pool_count > 0)
+  {
+    auto contains_icase = [](const std::string& hay, const char* needle) {
+      const size_t nlen = strlen(needle);
+      if (hay.size() < nlen)
+        return false;
+      for (size_t i = 0; i + nlen <= hay.size(); i++)
+      {
+        bool match = true;
+        for (size_t j = 0; j < nlen; j++)
+        {
+          if (std::tolower(static_cast<unsigned char>(hay[i + j])) !=
+              std::tolower(static_cast<unsigned char>(needle[j])))
+          {
+            match = false;
+            break;
+          }
+        }
+        if (match)
+          return true;
+      }
+      return false;
+    };
+    for (int i = 0; i < s_card_pool_count; i++)
+    {
+      if (s_memcard_a && s_card_init_idx[0] < 0 && contains_icase(s_card_pool[i].name, "MemoryCardA"))
+        s_card_init_idx[0] = i;
+      else if (s_memcard_b && s_card_init_idx[1] < 0 &&
+               contains_icase(s_card_pool[i].name, "MemoryCardB"))
+        s_card_init_idx[1] = i;
+    }
+    for (int i = 0; i < s_card_pool_count; i++)
+    {
+      if (i == s_card_init_idx[0] || i == s_card_init_idx[1])
+        continue;
+      if (s_memcard_a && s_card_init_idx[0] < 0)
+        s_card_init_idx[0] = i;
+      else if (s_memcard_b && s_card_init_idx[1] < 0)
+        s_card_init_idx[1] = i;
+    }
+    s_card_loading_idx[0] = s_card_init_idx[0];
+    s_card_loading_idx[1] = s_card_init_idx[1];
+  }
+
   // BootManager owns the whole boot ritual (config game layers, SYSCONF
   // control transfer, determinism update) - bypassing it for Core::Init left
   // the shutdown transfer asserting.
@@ -1064,6 +1165,33 @@ int chimera_dolphin_init(const char* user_dir, const char* sys_dir, const char* 
   // the harness IS the consumer, at dolphin's canonical output rate.
   if (Sys().GetSoundStream())
     Sys().GetSoundStream()->GetMixer()->SetSampleRate(48000);
+
+  // Record any Dolphin-created or default-loaded GameCube cards into the swap
+  // pool so every enabled slot starts with a known pool entry.
+  if (!Sys().IsWii() && !Triforce())
+  {
+    const bool enabled[2] = {s_memcard_a, s_memcard_b};
+    for (int slot = 0; slot < 2; slot++)
+    {
+      if (!enabled[slot])
+        continue;
+      if (s_card_init_idx[slot] >= 0)
+      {
+        s_card_inserted[slot] = s_card_init_idx[slot];
+        s_card_selected[slot] = s_card_init_idx[slot];
+      }
+      else if (s_memcard[slot].data && s_memcard[slot].size > 0 && s_card_pool_count < kMaxMemcards)
+      {
+        const int idx = s_card_pool_count++;
+        s_card_pool[idx].name = s_memcard[slot].name;
+        s_card_pool[idx].data.assign(s_memcard[slot].data,
+                                     s_memcard[slot].data + s_memcard[slot].size);
+        s_card_init_idx[slot] = idx;
+        s_card_inserted[slot] = idx;
+        s_card_selected[slot] = idx;
+      }
+    }
+  }
   return 1;
 }
 
@@ -1136,6 +1264,82 @@ void chimera_dolphin_set_console(int index, int state)
 {
   if (index >= 0 && index < 3)
     s_console[index] = state ? 1 : 0;
+  else if (index >= 3 && index < 9)
+    s_mc_console[index - 3] = state ? 1 : 0;
+}
+
+static void SyncMemcardPool()
+{
+  for (int slot = 0; slot < 2; slot++)
+  {
+    const int idx = s_card_inserted[slot];
+    if (idx >= 0 && idx < s_card_pool_count && s_memcard[slot].data && s_memcard[slot].size > 0)
+    {
+      s_card_pool[idx].data.assign(s_memcard[slot].data,
+                                   s_memcard[slot].data + s_memcard[slot].size);
+    }
+  }
+}
+
+static void MemcardControls(const Core::CPUThreadGuard&)
+{
+  const bool enabled[2] = {s_memcard_a, s_memcard_b};
+  for (int slot = 0; slot < 2; slot++)
+  {
+    const int b = slot * 3;
+    const uint8_t cur_prev = s_mc_console[b + 0];
+    const uint8_t cur_next = s_mc_console[b + 1];
+    const uint8_t cur_swap = s_mc_console[b + 2];
+    const bool prev = cur_prev && !s_mc_console_was[b + 0];
+    const bool next = cur_next && !s_mc_console_was[b + 1];
+    s_mc_console_was[b + 0] = cur_prev;
+    s_mc_console_was[b + 1] = cur_next;
+    s_mc_console_was[b + 2] = cur_swap;
+
+    if (!enabled[slot] || s_card_pool_count <= 0)
+      continue;
+
+    if (s_card_pool_count > 1)
+    {
+      if (prev)
+        s_card_selected[slot] = (s_card_selected[slot] + s_card_pool_count - 1) % s_card_pool_count;
+      if (next)
+        s_card_selected[slot] = (s_card_selected[slot] + 1) % s_card_pool_count;
+    }
+
+    const bool eject = cur_swap != 0;
+    if (eject == s_card_ejected[slot])
+      continue;
+
+    SyncMemcardPool();
+    s_card_ejected[slot] = eject;
+    auto* chan = Sys().GetExpansionInterface().GetChannel(static_cast<u32>(slot));
+    if (!chan)
+      continue;
+
+    if (eject)
+    {
+      s_card_loading_idx[slot] = -1;
+      s_card_inserted[slot] = -1;
+      chan->AddDevice(ExpansionInterface::EXIDeviceType::None, 0);
+      continue;
+    }
+
+    const int sel = s_card_selected[slot];
+    const int other = 1 - slot;
+    if (sel >= 0 && sel < s_card_pool_count && s_card_inserted[other] != sel)
+    {
+      s_card_loading_idx[slot] = sel;
+      chan->AddDevice(ExpansionInterface::EXIDeviceType::MemoryCard, 0);
+      s_card_inserted[slot] = sel;
+    }
+    else
+    {
+      s_card_loading_idx[slot] = -1;
+      s_card_inserted[slot] = -1;
+      chan->AddDevice(ExpansionInterface::EXIDeviceType::None, 0);
+    }
+  }
 }
 
 // Before the frame runs, on the machine's own side of it.
@@ -1189,10 +1393,13 @@ static void DiscControls(const Core::CPUThreadGuard& guard)
 
 void chimera_dolphin_frame(void)
 {
-  if (s_disc_count > 0 && !Triforce())
+  if (!Triforce() && (s_disc_count > 0 || (!Sys().IsWii() && (s_memcard_a || s_memcard_b))))
   {
     const Core::CPUThreadGuard guard(Sys());
-    DiscControls(guard);
+    if (s_disc_count > 0)
+      DiscControls(guard);
+    if (!Sys().IsWii() && (s_memcard_a || s_memcard_b))
+      MemcardControls(guard);
   }
   // chimera: before the machine steps, give the OGL backend the chance to
   // notice its GL context has moved (a savestate loaded into this session) and
@@ -1217,6 +1424,34 @@ void chimera_dolphin_frame(void)
   // point the frozen-threads sandbox observes for free.
   {
     const Core::CPUThreadGuard guard(Sys());
+  }
+  for (int slot = 0; slot < 2; slot++)
+  {
+    s_card_activity_now[slot] = (s_card_activity[slot] != s_card_activity_prev[slot]) ? 1 : 0;
+    s_card_activity_prev[slot] = s_card_activity[slot];
+  }
+  if (s_memcard_probe && !Sys().IsWii() && !Triforce())
+  {
+    auto& exi = Sys().GetExpansionInterface();
+    auto* d0 = exi.GetDevice(ExpansionInterface::Slot::A);
+    auto* d1 = exi.GetDevice(ExpansionInterface::Slot::B);
+    const int p0 = (d0 && d0->IsPresent() && s_memcard[0].data) ? 1 : 0;
+    const int p1 = (d1 && d1->IsPresent() && s_memcard[1].data) ? 1 : 0;
+    char t0[17] = "ABSENT", t1[17] = "ABSENT";
+    if (p0 && s_memcard[0].size >= 0x40)
+    {
+      memcpy(t0, s_memcard[0].data + 0x20, 16);
+      t0[16] = '\0';
+    }
+    if (p1 && s_memcard[1].size >= 0x40)
+    {
+      memcpy(t1, s_memcard[1].data + 0x20, 16);
+      t1[16] = '\0';
+    }
+    fprintf(stderr, "Memcard probe f=%d sA=%d:%u:%s sB=%d:%u:%s\n",
+            s_memcard_probe_frame, p0, p0 ? s_memcard[0].size : 0u, t0,
+            p1, p1 ? s_memcard[1].size : 0u, t1);
+    s_memcard_probe_frame++;
   }
 
   // Drain the mixer: the machine made this much time pass, so this many
@@ -1520,6 +1755,166 @@ void chimera_dolphin_set_memcard_a(int present)
   s_memcard_a = present != 0;
 }
 
+void chimera_dolphin_set_memcard_b(int present)
+{
+  s_memcard_b = present != 0;
+}
+
+int chimera_dolphin_memcard_enabled(int slot)
+{
+  if (Sys().IsWii() || Triforce())
+    return 0;
+  if (slot == 0)
+    return s_memcard_a ? 1 : 0;
+  if (slot == 1)
+    return s_memcard_b ? 1 : 0;
+  return 0;
+}
+
+int chimera_dolphin_memcard_pool_count(void)
+{
+  return (Sys().IsWii() || Triforce()) ? 0 : s_card_pool_count;
+}
+
+int chimera_dolphin_add_memcard(const char* name, const uint8_t* data, uint32_t size)
+{
+  if (!name || !name[0] || !data || size < (1024u * 8u * 16u) || s_card_pool_count >= kMaxMemcards)
+    return 0;
+  const int idx = s_card_pool_count++;
+  const char* base = strrchr(name, '/');
+  s_card_pool[idx].name = base ? base + 1 : name;
+  s_card_pool[idx].data.assign(data, data + size);
+  return 1;
+}
+
+void chimera_dolphin_set_memcard_probe(int on)
+{
+  s_memcard_probe = on != 0;
+}
+
+static int DriveKind(int32_t i)
+{
+  if (i < 0 || Triforce())
+    return -1;
+  int k = 0;
+  if (s_disc_count > 0)
+  {
+    if (i == k)
+      return 0;
+    k++;
+  }
+  if (!Sys().IsWii())
+  {
+    if (s_memcard_a)
+    {
+      if (i == k)
+        return 1;
+      k++;
+    }
+    if (s_memcard_b)
+    {
+      if (i == k)
+        return 2;
+      k++;
+    }
+  }
+  return -1;
+}
+
+int32_t chimera_dolphin_drive_count(void)
+{
+  if (Triforce())
+    return 0;
+  return (s_disc_count > 0 ? 1 : 0) +
+         (!Sys().IsWii() ? ((s_memcard_a ? 1 : 0) + (s_memcard_b ? 1 : 0)) : 0);
+}
+
+const char* chimera_dolphin_drive_name(int32_t i)
+{
+  switch (DriveKind(i))
+  {
+  case 0:
+    return "Disc";
+  case 1:
+    return "Memory Card A";
+  case 2:
+    return "Memory Card B";
+  default:
+    return nullptr;
+  }
+}
+
+int32_t chimera_dolphin_drive_light(int32_t i)
+{
+  switch (DriveKind(i))
+  {
+  case 1:
+    return s_card_activity_now[0];
+  case 2:
+    return s_card_activity_now[1];
+  default:
+    return 0;
+  }
+}
+
+int32_t chimera_dolphin_drive_media_count(int32_t i)
+{
+  switch (DriveKind(i))
+  {
+  case 0:
+    return s_disc_count;
+  case 1:
+  case 2:
+    return s_card_pool_count;
+  default:
+    return 0;
+  }
+}
+
+const char* chimera_dolphin_drive_media_name(int32_t i, int32_t m)
+{
+  switch (DriveKind(i))
+  {
+  case 0:
+    return (m >= 0 && m < s_disc_count) ? s_discs[m] : nullptr;
+  case 1:
+  case 2:
+    return (m >= 0 && m < s_card_pool_count) ? s_card_pool[m].name.c_str() : nullptr;
+  default:
+    return nullptr;
+  }
+}
+
+int32_t chimera_dolphin_drive_media_selected(int32_t i)
+{
+  switch (DriveKind(i))
+  {
+  case 0:
+    return s_disc_selected;
+  case 1:
+    return s_card_selected[0];
+  case 2:
+    return s_card_selected[1];
+  default:
+    return -1;
+  }
+}
+
+int32_t chimera_dolphin_drive_media_inserted(int32_t i)
+{
+  switch (DriveKind(i))
+  {
+  case 0:
+    return s_lid_up ? -1 : s_disc_inserted;
+  case 1:
+    return s_card_inserted[0];
+  case 2:
+    return s_card_inserted[1];
+  default:
+    return -1;
+  }
+}
+
 void chimera_dolphin_set_port(int port, int present)
 {
   if (port >= 0 && port < 4)
@@ -1810,8 +2205,10 @@ void chimera_dolphin_set_cpu_core(const char* name)
 // where a Wii game saves, and exporting its blank image only confused (#147).
 static int CardCount()
 {
-  if (Sys().IsWii())
+  if (Sys().IsWii() || Triforce())
     return 0;
+  if (s_card_pool_count > 0)
+    return s_card_pool_count;
   return (s_memcard[0].data ? 1 : 0) + (s_memcard[1].data ? 1 : 0);
 }
 
@@ -1825,6 +2222,10 @@ int chimera_dolphin_savedata_count(void)
     for (auto& [path, data] : files)
       s_nand_saves.push_back({"nand/" + path, data});
   }
+  else if (!Triforce() && s_card_pool_count > 0)
+  {
+    SyncMemcardPool();
+  }
   return CardCount() + static_cast<int>(s_nand_saves.size());
 }
 
@@ -1836,7 +2237,7 @@ static const NandSave* NandSaveAt(int i)
 
 static const MemcardReg* SavedataAt(int i)
 {
-  if (Sys().IsWii())
+  if (Sys().IsWii() || Triforce())
     return nullptr;
   for (int slot = 0; slot < 2; slot++)
   {
@@ -1851,6 +2252,8 @@ static const MemcardReg* SavedataAt(int i)
 
 const char* chimera_dolphin_savedata_name(int i)
 {
+  if (!Sys().IsWii() && !Triforce() && s_card_pool_count > 0)
+    return (i >= 0 && i < s_card_pool_count) ? s_card_pool[i].name.c_str() : nullptr;
   if (const MemcardReg* r = SavedataAt(i))
     return r->name.c_str();
   const NandSave* n = NandSaveAt(i);
@@ -1859,6 +2262,8 @@ const char* chimera_dolphin_savedata_name(int i)
 
 int64_t chimera_dolphin_savedata_size(int i)
 {
+  if (!Sys().IsWii() && !Triforce() && s_card_pool_count > 0)
+    return (i >= 0 && i < s_card_pool_count) ? static_cast<int64_t>(s_card_pool[i].data.size()) : 0;
   if (const MemcardReg* r = SavedataAt(i))
     return r->size;
   const NandSave* n = NandSaveAt(i);
@@ -1867,6 +2272,8 @@ int64_t chimera_dolphin_savedata_size(int i)
 
 const uint8_t* chimera_dolphin_savedata_buffer(int i)
 {
+  if (!Sys().IsWii() && !Triforce() && s_card_pool_count > 0)
+    return (i >= 0 && i < s_card_pool_count) ? s_card_pool[i].data.data() : nullptr;
   if (const MemcardReg* r = SavedataAt(i))
     return r->data;
   const NandSave* n = NandSaveAt(i);

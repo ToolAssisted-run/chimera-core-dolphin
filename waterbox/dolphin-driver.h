@@ -33,6 +33,11 @@ int chimera_dolphin_vsync_numerator(void);
 int chimera_dolphin_vsync_denominator(void);
 void chimera_dolphin_set_machine(const char* name);
 void chimera_dolphin_set_memcard_a(int present);
+void chimera_dolphin_set_memcard_b(int present);
+int chimera_dolphin_memcard_enabled(int slot);
+int chimera_dolphin_memcard_pool_count(void);
+int chimera_dolphin_add_memcard(const char* name, const uint8_t* data, uint32_t size);
+void chimera_dolphin_set_memcard_probe(int on);
 // the Wii's own "Screen: Widescreen" system setting (SYSCONF IPL.AR)
 void chimera_dolphin_set_widescreen(int on);
 // one of the emulation options a project pins (chimera#149); 0 = unknown name or value
@@ -75,8 +80,16 @@ void chimera_dolphin_set_wii_axis(int port, int index, int value);
 void chimera_dolphin_add_disc(const char* path);
 int chimera_dolphin_disc_count(void);
 // The console's own controls after the pads: 0 Previous Disc, 1 Next Disc,
-// 2 Disc Swap (the lid, up while held).
+// 2 Disc Swap (the lid, up while held), 3..5 MC A Prev/Next/Swap,
+// 6..8 MC B Prev/Next/Swap.
 void chimera_dolphin_set_console(int index, int state);
+int32_t chimera_dolphin_drive_count(void);
+const char* chimera_dolphin_drive_name(int32_t i);
+int32_t chimera_dolphin_drive_light(int32_t i);
+int32_t chimera_dolphin_drive_media_count(int32_t i);
+const char* chimera_dolphin_drive_media_name(int32_t i, int32_t m);
+int32_t chimera_dolphin_drive_media_selected(int32_t i);
+int32_t chimera_dolphin_drive_media_inserted(int32_t i);
 int chimera_dolphin_port_present(int port);
 void chimera_dolphin_set_renderer(const char* name);
 const char* chimera_dolphin_renderer_refusal(void);

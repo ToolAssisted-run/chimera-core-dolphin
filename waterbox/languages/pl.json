@@ -44,6 +44,8 @@
 		"setting.machine.about": "Którą maszyną jest ten projekt: GameCube, Wii czy płyta automatu Triforce. Wybór jest zapisany w projekcie i w filmie. Rdzeń nigdy nie zgaduje go z pliku gry, a gra dla innej maszyny jest odrzucana. GameCube ma gniazda kart pamięci, a Wii trzyma zapisy w swojej pamięci wewnętrznej (NAND). „triforce” to płyta automatu, którą Sega, Namco i Nintendo zbudowały z podzespołów GameCube (Virtua Striker, F-Zero AX, Mario Kart Arcade GP). Obraz płyty Triforce jest tak oznaczony, a projekt musi mieć „triforce”, aby ją uruchomić.",
 		"setting.memcard_a": "Karta pamięci w gnieździe A",
 		"setting.memcard_a.about": "Czy karta pamięci jest w pierwszym gnieździe. Gry sprawdzają kartę na pierwszym ekranie i zachowują się inaczej bez niej, więc to część maszyny. Zawartość karty nie jest tu wybierana. Pochodzi z danych zapisu projektu i do nich wraca.",
+		"setting.memcard_b": "Karta pamięci w gnieździe B",
+		"setting.memcard_b.about": "Czy karta pamięci jest w drugim gnieździe. Gry sprawdzają kartę na pierwszym ekranie i zachowują się inaczej bez niej, więc to część maszyny. Zawartość karty nie jest tu wybierana. Pochodzi z danych zapisu projektu i do nich wraca.",
 		"setting.mmu": "Włącz MMU",
 		"setting.mmu.about": "Pełna emulacja zarządzania pamięcią Dolphin (Config > Advanced > Enable MMU). Kilka gier potrzebuje jej, by działać poprawnie, a TASVideos wymaga jej dla nich. Wyłączone zostawia decyzję Dolphin, który sam ją włącza dla gier ze swojej listy gier, które jej potrzebują. Włączone działa wolniej. Zmienia sposób działania procesora przy każdym rendererze, więc film to zapisuje i potrzebuje tej samej wartości, by się odtworzyć.",
 		"setting.msaa": "Wygładzanie krawędzi (MSAA)",

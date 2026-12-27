@@ -44,6 +44,8 @@
 		"setting.machine.about": "Který stroj tento projekt je: GameCube, Wii, nebo arkádová deska Triforce. Volba se uloží do projektu a zapíše do záznamu. Jádro ji nikdy neodhaduje ze souboru hry a hra pro jiný stroj se odmítne. GameCube má sloty pro paměťové karty a Wii drží uložená data ve vnitřní paměti (NAND). 'triforce' je arkádová deska, kterou Sega, Namco a Nintendo postavily z hardwaru GameCube (Virtua Striker, F-Zero AX, Mario Kart Arcade GP). Obraz disku Triforce je jako takový označen a projekt musí říct 'triforce', aby jej spustil.",
 		"setting.memcard_a": "Paměťová karta ve slotu A",
 		"setting.memcard_a.about": "Zda je paměťová karta v prvním slotu. Hry hledají kartu na první obrazovce a bez ní se chovají jinak, takže je to součást stroje. Obsah karty se zde nevybírá. Pochází z uložených dat projektu a vrací se do nich.",
+		"setting.memcard_b": "Paměťová karta ve slotu B",
+		"setting.memcard_b.about": "Zda je paměťová karta ve druhém slotu. Hry hledají kartu na první obrazovce a bez ní se chovají jinak, takže je to součást stroje. Obsah karty se zde nevybírá. Pochází z uložených dat projektu a vrací se do nich.",
 		"setting.mmu": "Zapnout MMU",
 		"setting.mmu.about": "Úplná emulace správy paměti emulátoru Dolphin (Nastavení > Pokročilé > Zapnout MMU). Několik her ji potřebuje, aby běžely správně, a TASVideos ji pro ně vyžaduje. Vypnuto to nechává na emulátoru Dolphin, který ji sám zapne u her ze svého seznamu her, které ji potřebují. Zapnuto je pomalejší. Mění to chování procesoru s kterýmkoli vykreslovačem, takže ji záznam zapíše a k přehrání potřebuje stejnou hodnotu.",
 		"setting.msaa": "Vyhlazování hran (MSAA)",

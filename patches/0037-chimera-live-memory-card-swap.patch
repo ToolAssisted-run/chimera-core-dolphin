@@ -1,0 +1,73 @@
+diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp
+index e9aaeb3..6de837d 100644
+--- a/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp
++++ b/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp
+@@ -38,10 +38,24 @@
+ // Null in every build that does not embed the core.
+ extern "C" void Chimera_RegisterMemcard(int slot, const char* filename, u8* data,
+                                         u32 size) __attribute__((weak));
++extern "C" int Chimera_LoadMemcard(int slot, u8* dst, u32* out_size) __attribute__((weak));
++extern "C" void Chimera_MemcardActivity(int slot) __attribute__((weak));
+ 
+ MemoryCard::MemoryCard(std::string filename, ExpansionInterface::Slot card_slot, u16 size_mbits)
+     : MemoryCardBase(card_slot, size_mbits), m_filename(std::move(filename))
+ {
++  const int slot_idx = m_card_slot == ExpansionInterface::Slot::A ? 0 : 1;
++  u32 chimera_size = 0;
++  if (Chimera_LoadMemcard && Chimera_LoadMemcard(slot_idx, nullptr, &chimera_size) &&
++      chimera_size >= SIZE_TO_Mb)
++  {
++    m_memory_card_size = chimera_size;
++    m_nintendo_card_id = m_memory_card_size / SIZE_TO_Mb;
++    m_memcard_data = std::make_unique<u8[]>(m_memory_card_size);
++    Chimera_LoadMemcard(slot_idx, &m_memcard_data[0], &chimera_size);
++  }
++  else
++  {
+   File::IOFile file(m_filename, "rb");
+   if (file)
+   {
+@@ -80,6 +94,7 @@ MemoryCard::MemoryCard(std::string filename, ExpansionInterface::Slot card_slot,
+ 
+     INFO_LOG_FMT(EXPANSIONINTERFACE, "No memory card found. A new one was created instead.");
+   }
++  }
+ 
+   // A host embedding the core may own persistence itself: it learns where
+   // the card's bytes live and no flush thread ever runs.
+@@ -193,6 +208,8 @@ s32 MemoryCard::Read(u32 src_address, s32 length, u8* dest_address)
+   }
+ 
+   memcpy(dest_address, &m_memcard_data[src_address], length);
++  if (Chimera_MemcardActivity)
++    Chimera_MemcardActivity(m_card_slot == ExpansionInterface::Slot::A ? 0 : 1);
+   return length;
+ }
+ 
+@@ -209,6 +226,8 @@ s32 MemoryCard::Write(u32 dest_address, s32 length, const u8* src_address)
+     std::unique_lock l(m_flush_mutex);
+     memcpy(&m_memcard_data[dest_address], src_address, length);
+   }
++  if (Chimera_MemcardActivity)
++    Chimera_MemcardActivity(m_card_slot == ExpansionInterface::Slot::A ? 0 : 1);
+   MakeDirty();
+   return length;
+ }
+@@ -225,6 +244,8 @@ void MemoryCard::ClearBlock(u32 address)
+     std::unique_lock l(m_flush_mutex);
+     memset(&m_memcard_data[address], 0xFF, Memcard::BLOCK_SIZE);
+   }
++  if (Chimera_MemcardActivity)
++    Chimera_MemcardActivity(m_card_slot == ExpansionInterface::Slot::A ? 0 : 1);
+   MakeDirty();
+ }
+ 
+@@ -234,6 +255,8 @@ void MemoryCard::ClearAll()
+     std::unique_lock l(m_flush_mutex);
+     memset(&m_memcard_data[0], 0xFF, m_memory_card_size);
+   }
++  if (Chimera_MemcardActivity)
++    Chimera_MemcardActivity(m_card_slot == ExpansionInterface::Slot::A ? 0 : 1);
+   MakeDirty();
+ }
+ 

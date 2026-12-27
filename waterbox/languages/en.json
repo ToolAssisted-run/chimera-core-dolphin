@@ -44,6 +44,8 @@
 		"setting.machine.about": "Which machine this project is: a GameCube, a Wii, or a Triforce arcade board. The choice is saved in the project and recorded in the movie. The core never guesses it from the game file, and a game for another machine is refused. A GameCube has memory card slots, and a Wii keeps its saves in its internal memory (NAND). 'triforce' is the arcade board that Sega, Namco and Nintendo built from GameCube hardware (Virtua Striker, F-Zero AX, Mario Kart Arcade GP). A Triforce disc image is marked as such, and the project must say 'triforce' to start one.",
 		"setting.memcard_a": "Memory Card in Slot A",
 		"setting.memcard_a.about": "Whether a memory card is in the first slot. Games check for a card on their first screen and behave differently without one, so this is part of the machine. The card's contents are not chosen here. They come from the project's save data and go back to it.",
+		"setting.memcard_b": "Memory Card in Slot B",
+		"setting.memcard_b.about": "Whether a memory card is in the second slot. Games check for a card on their first screen and behave differently without one, so this is part of the machine. The card's contents are not chosen here. They come from the project's save data and go back to it.",
 		"setting.mmu": "Enable MMU",
 		"setting.mmu.about": "Dolphin's full memory-management emulation (Config > Advanced > Enable MMU). A few games need it to run correctly, and TASVideos requires it for those. Off leaves it to Dolphin, which turns it on by itself for the games on its own list of games that need it. On is slower. It changes how the processor behaves, with either renderer, so a movie records it and needs the same value to play back.",
 		"setting.msaa": "Anti-Aliasing (MSAA)",
